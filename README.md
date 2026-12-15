@@ -107,7 +107,8 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 ```
 
 Open http://127.0.0.1:8000 for the dashboard. The API is under `/api`. With no Graph credentials, "sent" emails go to an in-memory mock outbox.
-Load fake staff with `POST /api/dev/seed-demo` (role `admin`).
+
+To try it with the mock staff file, import it first (see *Load the staff data* below), start the server, then click **Scan for Occasions** in the dashboard. Without a staff file, `POST /api/dev/seed-demo` (role `admin`) loads three fake people.
 
 ## Setup for a teammate (from GitHub, with Postgres)
 
@@ -143,6 +144,14 @@ Then `.venv/bin/uvicorn app.main:app --reload`, or `python -m app.cli scan` / `d
 | `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` | AI wording polish. Empty = templates only |
 | `AUTH_DEV`, `ENTRA_TENANT_ID`, `ENTRA_CLIENT_ID` | Login (Entra ID login not built yet) |
 | `TIMEZONE` | Send times and "today" (default `Asia/Kolkata`) |
+
+## Recent changes
+
+**16 December 2026**
+- New dashboard design (six screens, letterhead preview, celebration animation) by the frontend team.
+- The dashboard is now connected to the backend: it reads and saves everything through `/api`, with Scan, Send and Cancel buttons, template editing that re-creates the selected person's draft, and approval with a custom send time.
+- Fixed nine dashboard bugs, including emails approved with an unfilled `{{department}}`, a script-injection hole, a lost send time, and templates that un-approved or wiped other emails. See the commit history for details.
+- Backend: approve accepts `scheduled_for`, new `POST /api/drafts/{id}/regenerate`, audit rows include staff names, analytics includes totals. 28 tests.
 
 ## Status
 
