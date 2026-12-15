@@ -1,4 +1,5 @@
 from contextlib import asynccontextmanager
+from datetime import datetime
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Query
@@ -35,7 +36,9 @@ def mask(email: str) -> str:
 
 def draft_out(d: Draft, staff: Staff) -> dict:
     return {
-        "id": d.id, "staff": staff.preferred_name or staff.name, "department": staff.department,
+        "id": d.id, "staff": staff.preferred_name or staff.name,
+        "staff_full": " ".join(p for p in (staff.title, staff.name) if p),
+        "designation": staff.designation, "category": staff.category, "department": staff.department,
         "to": mask(staff.email), "occasion": d.occasion, "occasion_date": d.occasion_date.isoformat(),
         "subject": d.subject, "body": d.body, "status": d.status, "generated_by": d.generated_by,
         "scheduled_for": d.scheduled_for.isoformat() if d.scheduled_for else None, "error": d.error,
@@ -64,9 +67,21 @@ def _act(fn, *args):
         raise HTTPException(409, str(e))
 
 
+class ApproveBody(BaseModel):
+    scheduled_for: datetime | None = None  # local time; omit to use the rule's send hour
+
+
 @app.post("/api/drafts/{draft_id}/approve")
-def approve(draft_id: int, db: Session = Depends(get_db), u: User = Depends(require("hr", "reviewer"))):
-    d = _act(services.approve, db, draft_id, u.name)
+def approve(draft_id: int, body: ApproveBody | None = None, db: Session = Depends(get_db),
+            u: User = Depends(require("hr", "reviewer"))):
+    send_at = body.scheduled_for.replace(tzinfo=None) if body and body.scheduled_for else None
+    d = _act(services.approve, db, draft_id, u.name, send_at)
+    return draft_out(d, db.get(Staff, d.staff_id))
+
+
+@app.post("/api/drafts/{draft_id}/regenerate")
+def regenerate(draft_id: int, db: Session = Depends(get_db), u: User = Depends(require("hr", "reviewer"))):
+    d = _act(services.regenerate, db, draft_id, u.name)
     return draft_out(d, db.get(Staff, d.staff_id))
 
 
@@ -160,16 +175,21 @@ def update_template(template_id: int, body: TemplateBody, db: Session = Depends(
 
 @app.get("/api/audit")
 def audit_log(limit: int = Query(100, ge=1, le=1000), db: Session = Depends(get_db), _: User = Depends(require("hr"))):
-    rows = db.scalars(select(AuditLog).order_by(AuditLog.id.desc()).limit(limit))
+    q = (select(AuditLog, Draft.occasion, Staff.name, Staff.title)
+         .outerjoin(Draft, Draft.id == AuditLog.draft_id).outerjoin(Staff, Staff.id == Draft.staff_id)
+         .order_by(AuditLog.id.desc()).limit(limit))
     return [{"draft_id": a.draft_id, "actor": a.actor, "action": a.action, "detail": a.detail,
-             "at": a.at.isoformat()} for a in rows]
+             "at": a.at.isoformat(), "occasion": occ,
+             "staff": " ".join(p for p in (title, name) if p) or None}
+            for a, occ, name, title in db.execute(q)]
 
 
 @app.get("/api/analytics")
 def analytics(db: Session = Depends(get_db), _: User = Depends(require("hr", "reviewer", "coordinator"))):
     by_status = dict(db.execute(select(Draft.status, func.count()).group_by(Draft.status)).all())
     by_occasion = dict(db.execute(select(Draft.occasion, func.count()).group_by(Draft.occasion)).all())
-    return {"by_status": by_status, "by_occasion": by_occasion}
+    return {"by_status": by_status, "by_occasion": by_occasion,
+            "total": sum(by_status.values()), "audit_records": db.scalar(select(func.count()).select_from(AuditLog))}
 
 
 # ---- dev helper ----
@@ -179,5 +199,5 @@ def seed_demo(db: Session = Depends(get_db), _: User = Depends(require("admin"))
     return {"ok": True}
 
 
-# Dashboard: index.html plus its styles.css / app.js / sample-data.js. Mounted last so /api routes win.
+# Dashboard: index.html plus its styles.css and app.js. Mounted last so /api routes win.
 app.mount("/", StaticFiles(directory=FRONTEND_DIR, html=True), name="dashboard")

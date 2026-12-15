@@ -6,7 +6,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from . import config, graph
-from .milestones import occasions_for
+from .milestones import Occasion, occasions_for, years_of_service
 from .models import AuditLog, Draft, Rule, Staff, Template, local_now
 from .personalize import TemplateError, draft_email
 
@@ -69,11 +69,35 @@ def schedule(db: Session, draft: Draft, rule: Rule, actor: str) -> None:
     audit(db, draft.id, actor, "scheduled", draft.scheduled_for.isoformat())
 
 
-def approve(db: Session, draft_id: int, actor: str) -> Draft:
+def approve(db: Session, draft_id: int, actor: str, send_at: datetime | None = None) -> Draft:
+    """Approve and schedule. send_at overrides the rule's send hour; it may not be in the past."""
     draft = _get_pending(db, draft_id)
+    if send_at is not None and send_at < local_now().replace(second=0, microsecond=0):
+        raise ValueError("send time is in the past")
     rule = db.scalar(select(Rule).where(Rule.occasion == draft.occasion))
     audit(db, draft.id, actor, "approved")
     schedule(db, draft, rule or Rule(occasion=draft.occasion, send_hour=9), actor)
+    if send_at is not None and send_at != draft.scheduled_for:
+        draft.scheduled_for = send_at
+        audit(db, draft.id, actor, "rescheduled", send_at.isoformat())
+    db.commit()
+    return draft
+
+
+def regenerate(db: Session, draft_id: int, actor: str) -> Draft:
+    """Re-render a pending draft from the current template (after HR edits the template)."""
+    draft = _get_pending(db, draft_id)
+    tmpl = db.scalar(select(Template).where(Template.occasion == draft.occasion, Template.active))
+    if not tmpl:
+        raise ValueError("no active template for this occasion")
+    staff = db.get(Staff, draft.staff_id)
+    years = None if draft.occasion == "birthday" else years_of_service(staff.joining_date, draft.occasion_date)
+    occ = Occasion(draft.occasion, draft.occasion_date, draft.occasion_year, years)
+    try:
+        draft.subject, draft.body, draft.generated_by = draft_email(tmpl, staff, occ)
+    except TemplateError as e:
+        raise ValueError(str(e))
+    audit(db, draft.id, actor, "regenerated", f"template {tmpl.id} v{tmpl.version}")
     db.commit()
     return draft
 

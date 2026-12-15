@@ -348,3 +348,80 @@ def test_bad_second_sheet_keeps_nothing_and_float_ids_clean(db, tmp_path):
     wb.save(path)
     import_file(db, str(path))
     assert db.query(Staff).one().employee_id == "10051"
+
+
+# ---- dashboard API ----
+def test_regenerate_uses_edited_template_and_keeps_guard(db):
+    from app.models import Template
+
+    add_staff(db, joining_date=date(2001, 6, 1), department="Physics")
+    services.scan_and_draft(db, date(2026, 5, 30))
+    d = db.query(Draft).one()
+    t = db.query(Template).filter_by(occasion="silver_jubilee").one()
+    t.body = "Dear $name, $years years in $department. Thank you."
+    db.commit()
+    services.regenerate(db, d.id, "hr")
+    assert d.body == "Dear Test Person, 25 years in Physics. Thank you."
+    t.body = "Dear $nmae"
+    db.commit()
+    with pytest.raises(ValueError, match="placeholder"):
+        services.regenerate(db, d.id, "hr")
+    services.approve(db, d.id, "hr")
+    with pytest.raises(ValueError, match="not pending"):
+        services.regenerate(db, d.id, "hr")  # approved text is never rewritten
+
+
+def test_approve_with_custom_time_and_past_time_rejected(db, monkeypatch):
+    from app import models
+
+    add_staff(db, joining_date=date(2001, 6, 1))
+    services.scan_and_draft(db, date(2026, 5, 30))
+    d = db.query(Draft).one()
+    monkeypatch.setattr(services, "local_now", lambda: datetime(2026, 5, 30, 10, 0))
+    monkeypatch.setattr(models, "local_now", lambda: datetime(2026, 5, 30, 10, 0))
+    with pytest.raises(ValueError, match="past"):
+        services.approve(db, d.id, "hr", datetime(2026, 5, 29, 9, 0))
+    assert d.status == "pending"
+    services.approve(db, d.id, "hr", datetime(2026, 6, 1, 11, 30))
+    assert d.status == "scheduled" and d.scheduled_for == datetime(2026, 6, 1, 11, 30)
+
+
+def test_dashboard_endpoints(monkeypatch, tmp_path):
+    from fastapi.testclient import TestClient
+    from app import db as dbmod, main
+
+    engine = make_engine(f"sqlite:///{tmp_path}/ui.db")
+    monkeypatch.setattr(main, "engine", engine)
+    S = sessionmaker(bind=engine, expire_on_commit=False)
+    monkeypatch.setattr(main, "SessionLocal", S)
+
+    def get_db():
+        with S() as s:
+            yield s
+    main.app.dependency_overrides[dbmod.get_db] = get_db
+    try:
+        with TestClient(main.app) as c:
+            hr = {"X-User": "Dr. Reviewer", "X-Role": "hr"}
+            with S() as s:
+                today = services.today()
+                s.add(Staff(employee_id="E1", name="Asha Menon", title="Dr.", email="asha@example.test",
+                            department="Physics", designation="Professor",
+                            joining_date=date(today.year - 25, today.month, today.day)))
+                s.commit()
+            assert c.post("/api/jobs/scan", headers=hr).json()["created"] == 1
+            d = c.get("/api/drafts", headers=hr).json()[0]
+            assert d["staff_full"] == "Dr. Asha Menon" and d["designation"] == "Professor"
+            assert d["to"] == "a***@example.test"
+            assert c.post(f"/api/drafts/{d['id']}/regenerate", headers=hr).status_code == 200
+            later = f"{today.year + 1}-01-01T10:15"
+            r = c.post(f"/api/drafts/{d['id']}/approve", json={"scheduled_for": later}, headers=hr)
+            assert r.status_code == 200 and r.json()["scheduled_for"].startswith(later)
+            audit = c.get("/api/audit", headers=hr).json()
+            assert audit[0]["staff"] == "Dr. Asha Menon" and audit[0]["occasion"] == "silver_jubilee"
+            a = c.get("/api/analytics", headers=hr).json()
+            assert a["total"] == 1 and a["audit_records"] == len(audit)
+            # approve with no body still works (rule send hour)
+            assert c.post("/api/drafts/999/approve", headers=hr).status_code == 409
+    finally:
+        main.app.dependency_overrides.clear()
+        engine.dispose()

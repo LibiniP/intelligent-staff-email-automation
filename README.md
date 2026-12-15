@@ -26,7 +26,7 @@ Staff Data → Milestone Detection → Communication Rules → Context Selection
 
 | Layer | Technology |
 |---|---|
-| Frontend | HTML, CSS and vanilla JavaScript (`frontend/src/`), served by the backend |
+| Frontend | HTML, CSS and vanilla JavaScript (`frontend/src/`), served by the backend and talking to its `/api` |
 | Backend | Python, FastAPI, SQLAlchemy 2.0 |
 | Database | PostgreSQL (SQLite for tests and quick local runs) |
 | AI | Anthropic Claude API, optional; without a key, drafts come from templates only |
@@ -35,30 +35,31 @@ Staff Data → Milestone Detection → Communication Rules → Context Selection
 
 ## Dashboard
 
-The admin dashboard has a sidebar with six screens:
+The admin dashboard at http://127.0.0.1:8000 is connected to the backend: everything it shows comes from the database, and every action goes through the API, so it is saved, audited and protected by the backend's checks.
+
+The top bar has **Scan for Occasions** (find occasions due soon and create drafts) and **Send Due Emails** (send approved emails whose time has come), plus an occasion filter and search. The sidebar has six screens:
 
 | Screen | What it does |
 |---|---|
-| **Upcoming Occasions** | Cards for each staff occasion with role, department, date and status. Filter by occasion or search by name or department. *Review & Celebrate* opens the template for that person. |
-| **Templates & Rules** | Edit the template for an occasion and see a live letterhead-style preview. *Save Template Rule* must be clicked before *Proceed to Draft & Schedule* unlocks. |
-| **Draft & Schedule** | The personalized email: sender name (added to the subject and sign-off), subject, message, optional custom recipient email and the send date and time. *Approve & Schedule* or *Delete Draft*. |
-| **Approved & Scheduled** | Every approved email, with *Preview Sent Email* to see the exact subject, time and text that was approved. |
-| **Sent History & Audit** | Who approved what, for whom, and when. |
-| **Analytics** | Totals for occasions, pending review, approved and audit records. |
+| **Upcoming Occasions** | Drafts waiting for review, with title, name, role, department, date and status. Filter by occasion or search. *Review & Celebrate* opens the template for that person. |
+| **Templates & Rules** | Edit the subject and body template for an occasion using `$name`, `$department`, `$designation`, `$years`, `$duration`, with a letterhead preview filled in for the selected person. Saving re-creates that person's draft from the new template; the server refuses unknown placeholders. *Proceed to Draft & Schedule* unlocks after saving. |
+| **Draft & Schedule** | The personalized email for the selected person (recipient shown masked), sender name (added to the subject and sign-off and remembered in this browser), subject, message and send date and time. *Approve & Schedule* saves any edits and schedules it; *Delete Draft* clears the message so it can be rewritten. |
+| **Approved & Scheduled** | Scheduled, sent and failed emails. *Preview Email* shows the exact recipient, subject, time and text; *Cancel* stops a scheduled email. |
+| **Sent History & Audit** | Every action from the backend audit log: generated, template updated, edited, approved, scheduled, sent, cancelled, with who did it and when. |
+| **Analytics** | Totals for occasions, pending review, approved/sent and audit records. |
 
 Approving shows an occasion-themed celebration animation (confetti for birthdays and Silver Jubilee, flowers for retirement).
 
 Safety checks in the dashboard:
-- Approval is blocked without a sender name, a real message body, or a valid recipient email for custom emails.
-- Approval is blocked if any `{{placeholder}}` is left in the subject or body.
-- Staff details are filled in from the staff record, never typed in by the system.
+- Approval is blocked without a sender name, a real message body or a subject, if any placeholder (`$name`, `{{name}}`) is left, or if the send time is in the past (the server checks the time again).
+- Staff facts are filled in by the server from the staff record, never typed in by the dashboard.
+- Emails go only to the staff member the occasion belongs to; the dashboard cannot send to arbitrary addresses.
 - All displayed text is escaped, so names or emails cannot inject code into the page.
-
-> **Current status of the dashboard:** it runs on built-in sample data (`frontend/src/sample-data.js`) and keeps changes in the browser only, so they are lost on refresh. It is **not yet connected** to the backend API, so the backend's database, duplicate guard, fact guard, approval rules and Outlook sending are not used by it yet. Connecting the two is the next step.
+- If the backend is not running, the dashboard shows a banner saying how to start it.
 
 ### Screenshots
 
-Sample data only (fictional staff).
+Mock data only (the fictional staff in `staff_dataset.xlsx`).
 
 **Upcoming occasions**
 
@@ -145,13 +146,12 @@ Then `.venv/bin/uvicorn app.main:app --reload`, or `python -m app.cli scan` / `d
 
 ## Status
 
-**Built:** milestone engine, rules, templates, fact-guarded drafting, approval, scheduling, audit, duplicate guard, opt-out, analytics API, CSV/Excel import, redesigned dashboard.
+**Built:** milestone engine, rules, templates, fact-guarded drafting, approval with custom send time, scheduling, cancel, audit, duplicate guard, opt-out, analytics, CSV/Excel import, and a redesigned dashboard connected to all of it.
 
 **Not done yet:**
-1. Connect the dashboard to the backend API (it uses sample data today).
-2. Entra ID login (dev header auth only).
-3. Live Microsoft Graph send test with an IT-approved app and a test mailbox.
-4. Background worker for scan and dispatch.
-5. Alembic migrations.
+1. Entra ID login. The dashboard currently signs every request as the `hr` role with the typed sender name (dev header auth), so anyone who can open it can act as HR.
+2. Live Microsoft Graph send test with an IT-approved app and a test mailbox.
+3. Background worker for scan and dispatch (today they are the two top-bar buttons).
+4. Alembic migrations.
 
 A full progress report is in [`docs/Project_Report.pdf`](docs/Project_Report.pdf).
