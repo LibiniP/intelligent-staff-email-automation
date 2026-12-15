@@ -1,49 +1,100 @@
 # Intelligent Staff Email Personalization & Automation System
 
-An internal communication automation platform designed to identify staff occasions and institutional milestones, generate personalized email drafts using verified institutional information, route them through an approval workflow, schedule approved communications, and deliver them through Microsoft 365/Outlook.
+An internal communication platform for Amrita that finds staff occasions and institutional milestones, drafts personalized emails from verified institutional data, routes them through human approval, schedules them, and delivers them through Microsoft 365 / Outlook, keeping a full audit trail.
+
+![Upcoming occasions](docs/screenshots/1-upcoming.png)
 
 ## Project Workflow
 
-Staff Data
-→ Milestone Detection
-→ Communication Rules
-→ Context Selection
-→ AI Personalization
-→ Review & Approval
-→ Scheduling
-→ Outlook Delivery
-→ Audit & Analytics
+Staff Data → Milestone Detection → Communication Rules → Context Selection → AI Personalization → Review & Approval → Scheduling → Outlook Delivery → Audit & Analytics
 
 ## Main Modules
 
 - Microsoft 365 / Outlook Integration
-- Staff Directory
-- Milestone Detection
+- Staff Directory (CSV / Excel import)
+- Milestone Detection (birthdays, joining anniversaries, service milestones, Silver Jubilee, retirement)
 - Rules Engine
 - Template Management
-- AI-Assisted Email Generation
+- AI-Assisted Email Generation (with a guard against invented facts)
 - Approval Workflow
 - Scheduling
-- Communication History
+- Communication History & Audit Log
 - Analytics
 - Role-Based Access Control
 
 ## Tech Stack
 
-### Frontend
+| Layer | Technology |
+|---|---|
+| Frontend | HTML, CSS and vanilla JavaScript (`frontend/src/`), served by the backend |
+| Backend | Python, FastAPI, SQLAlchemy 2.0 |
+| Database | PostgreSQL (SQLite for tests and quick local runs) |
+| AI | Anthropic Claude API, optional; without a key, drafts come from templates only |
+| Microsoft integration | Microsoft Graph `sendMail` via MSAL; mock mode until credentials are set |
+| DevOps | Git, GitHub, Docker Compose for Postgres, pytest |
 
-### Backend
-- Python
+## Dashboard
 
-### Database
+The admin dashboard has a sidebar with six screens:
 
-### AI
+| Screen | What it does |
+|---|---|
+| **Upcoming Occasions** | Cards for each staff occasion with role, department, date and status. Filter by occasion or search by name or department. *Review & Celebrate* opens the template for that person. |
+| **Templates & Rules** | Edit the template for an occasion and see a live letterhead-style preview. *Save Template Rule* must be clicked before *Proceed to Draft & Schedule* unlocks. |
+| **Draft & Schedule** | The personalized email: sender name (added to the subject and sign-off), subject, message, optional custom recipient email and the send date and time. *Approve & Schedule* or *Delete Draft*. |
+| **Approved & Scheduled** | Every approved email, with *Preview Sent Email* to see the exact subject, time and text that was approved. |
+| **Sent History & Audit** | Who approved what, for whom, and when. |
+| **Analytics** | Totals for occasions, pending review, approved and audit records. |
 
-### Microsoft Integration
+Approving shows an occasion-themed celebration animation (confetti for birthdays and Silver Jubilee, flowers for retirement).
 
-### DevOps
-- Git
-- GitHub
+Safety checks in the dashboard:
+- Approval is blocked without a sender name, a real message body, or a valid recipient email for custom emails.
+- Approval is blocked if any `{{placeholder}}` is left in the subject or body.
+- Staff details are filled in from the staff record, never typed in by the system.
+- All displayed text is escaped, so names or emails cannot inject code into the page.
+
+> **Current status of the dashboard:** it runs on built-in sample data (`frontend/src/sample-data.js`) and keeps changes in the browser only, so they are lost on refresh. It is **not yet connected** to the backend API, so the backend's database, duplicate guard, fact guard, approval rules and Outlook sending are not used by it yet. Connecting the two is the next step.
+
+### Screenshots
+
+Sample data only (fictional staff).
+
+**Upcoming occasions**
+
+![Upcoming occasions](docs/screenshots/1-upcoming.png)
+
+**Templates & rules, with letterhead preview**
+
+![Templates and rules](docs/screenshots/2-templates.png)
+
+**Draft & schedule**
+
+![Draft and schedule](docs/screenshots/3-draft.png)
+
+**Approved & scheduled, with sent-email preview**
+
+![Approved and scheduled](docs/screenshots/4-scheduled.png)
+
+**Sent history & audit log**
+
+![Audit log](docs/screenshots/5-audit.png)
+
+**Analytics**
+
+![Analytics](docs/screenshots/6-analytics.png)
+
+## Backend
+
+| Stage | Behaviour |
+|---|---|
+| Staff data | Imports Excel or CSV. Re-importing updates people and never duplicates them; a failed import rolls back. |
+| Who gets email | Active and on-leave staff only. Retired, resigned and opted-out staff are skipped, checked at scan time and again at send time. |
+| Detection | Birthdays, joining anniversaries, service milestones (5, 10, 15, 20, 30, 35, 40 years), Silver Jubilee (25) and retirement. No birthday or anniversary mail after a retirement date. |
+| Drafting | Templates are filled from verified fields only. Unknown placeholders are rejected. Optional AI polish is discarded if it adds a number or drops the name. |
+| Approval | Retirement, promotion and Silver Jubilee always need a human. Birthdays can auto-schedule. |
+| Sending | Approved drafts go out at the set hour (India time) through Microsoft Graph. Status is saved after each email so a crash cannot cause a resend. |
+| Safety | One email per person per occasion per year (database rule), masked addresses in the API, and an audit log entry for every action. |
 
 ## Run locally
 
@@ -54,13 +105,8 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/uvicorn app.main:app --reload
 ```
 
-Open http://127.0.0.1:8000. With no Graph credentials, "sent" emails go to an in-memory mock outbox.
+Open http://127.0.0.1:8000 for the dashboard. The API is under `/api`. With no Graph credentials, "sent" emails go to an in-memory mock outbox.
 Load fake staff with `POST /api/dev/seed-demo` (role `admin`).
-
-## Status
-
-Built: milestone engine, rules, templates, fact-guarded drafting, approval, scheduling, audit, duplicate guard, opt-out, analytics, dashboard.
-Not done yet: Entra ID login (dev header auth only), real staff sync from Graph/HR source, live Graph send test, Alembic migrations, background worker loop.
 
 ## Setup for a teammate (from GitHub, with Postgres)
 
@@ -95,23 +141,17 @@ Then `.venv/bin/uvicorn app.main:app --reload`, or `python -m app.cli scan` / `d
 | `GRAPH_TENANT_ID`, `GRAPH_CLIENT_ID`, `GRAPH_CLIENT_SECRET`, `GRAPH_SENDER_MAILBOX` | Outlook sending. Empty = mock mode |
 | `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` | AI wording polish. Empty = templates only |
 | `AUTH_DEV`, `ENTRA_TENANT_ID`, `ENTRA_CLIENT_ID` | Login (Entra ID login not built yet) |
+| `TIMEZONE` | Send times and "today" (default `Asia/Kolkata`) |
 
-## Screenshots
+## Status
 
-Demo data only (fake staff).
+**Built:** milestone engine, rules, templates, fact-guarded drafting, approval, scheduling, audit, duplicate guard, opt-out, analytics API, CSV/Excel import, redesigned dashboard.
 
-**Drafts: review, edit, approve or reject**
+**Not done yet:**
+1. Connect the dashboard to the backend API (it uses sample data today).
+2. Entra ID login (dev header auth only).
+3. Live Microsoft Graph send test with an IT-approved app and a test mailbox.
+4. Background worker for scan and dispatch.
+5. Alembic migrations.
 
-![Drafts](docs/screenshots/1-drafts.png)
-
-**Upcoming occasions**
-
-![Upcoming](docs/screenshots/2-upcoming.png)
-
-**Analytics**
-
-![Analytics](docs/screenshots/3-analytics.png)
-
-**Audit log**
-
-![Audit](docs/screenshots/4-audit.png)
+A full progress report is in [`docs/Project_Report.pdf`](docs/Project_Report.pdf).

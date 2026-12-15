@@ -11,6 +11,33 @@ const initialAuditLogs =
     ? INITIAL_AUDIT_LOGS
     : [];
 
+// Every value put into innerHTML goes through this: staff names, subjects and typed
+// emails must never be able to inject markup or scripts.
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+// Fill template placeholders from the staff record. Anything unknown is left as-is
+// so the approval check below can catch it.
+function fillPlaceholders(text, m) {
+  if (!m) return String(text || "");
+  const values = {
+    name: m.staffName, staffname: m.staffName, department: m.department, dept: m.department,
+    role: m.role, occasion: m.occasion, date: m.date
+  };
+  return String(text || "").replace(/\{\{\s*(\w+)\s*\}\}/g, (whole, key) => {
+    const v = values[key.toLowerCase()];
+    return v ? String(v) : whole;
+  });
+}
+
+const UNFILLED_PLACEHOLDER = /\{\{\s*\w+\s*\}\}/;
+
 const state = {
   milestones: [...initialMilestones],
   templates: structuredClone(initialTemplates),
@@ -188,14 +215,14 @@ function renderMilestones() {
   container.innerHTML = filtered
     .map(
       (item) => `
-      <article class="card milestone-card" data-id="${item.id}">
-        <span class="badge">${item.occasion}</span>
-        <h3>${item.staffName}</h3>
-        <p style="color: var(--text-muted); font-size: 0.88rem; margin: 4px 0 10px;">${item.role || ""}</p>
-        <p style="font-size: 0.88rem;"><strong>Department:</strong> ${item.department || ""}</p>
-        <p style="font-size: 0.88rem;"><strong>Date:</strong> ${item.date || ""}</p>
-        <p style="font-size: 0.88rem; margin-bottom: 14px;"><strong>Status:</strong> ${item.status || "Pending Review"}</p>
-        <button type="button" class="btn btn-primary review-btn" data-id="${item.id}">
+      <article class="card milestone-card" data-id="${escapeHtml(item.id)}">
+        <span class="badge">${escapeHtml(item.occasion)}</span>
+        <h3>${escapeHtml(item.staffName)}</h3>
+        <p style="color: var(--text-muted); font-size: 0.88rem; margin: 4px 0 10px;">${escapeHtml(item.role)}</p>
+        <p style="font-size: 0.88rem;"><strong>Department:</strong> ${escapeHtml(item.department)}</p>
+        <p style="font-size: 0.88rem;"><strong>Date:</strong> ${escapeHtml(item.date)}</p>
+        <p style="font-size: 0.88rem; margin-bottom: 14px;"><strong>Status:</strong> ${escapeHtml(item.status || "Pending Review")}</p>
+        <button type="button" class="btn btn-primary review-btn" data-id="${escapeHtml(item.id)}">
           Review &amp; Celebrate
         </button>
       </article>
@@ -232,38 +259,26 @@ function renderScheduledMilestones() {
   container.innerHTML = scheduledItems
     .map((item) => {
       const occasionLabel = item.occasion || "Milestone";
-      const rawSubject = item.subject || `Warm ${occasionLabel} Greetings — Amrita Vishwa Vidyapeetham`;
-      const subjectText =
-        item.occasion && !new RegExp(item.occasion, "i").test(rawSubject)
-          ? rawSubject.replace(
-              /Warm\s+.+?\s+Greetings/i,
-              `Warm ${item.occasion} Greetings`
-            )
-          : rawSubject;
-      let bodyText = item.body || item.draftBody || "No message body recorded.";
-      if (item.occasion === "Birthday" && /25 years|silver jubilee/i.test(bodyText)) {
-        bodyText = bodyText.replace(
-          /Heartfelt congratulations on completing 25 years of service at Amrita\. Your legacy in [^\n.]+ is deeply valued\./i,
-          "Wishing you a joyful birthday and a wonderful year ahead."
-        );
-      }
+      // show exactly what was approved: the preview must never differ from the email
+      const subjectText = item.subject || `Warm ${occasionLabel} Greetings — Amrita Vishwa Vidyapeetham`;
+      const bodyText = item.body || item.draftBody || "No message body recorded.";
       const scheduledWhen = item.scheduledFor || item.date || "Scheduled";
 
       return `
-      <article class="card milestone-card" data-id="${item.id}">
-        <span class="badge">${item.occasion}</span>
-        <h3 style="overflow-wrap: anywhere; word-break: break-word;">${item.staffName}</h3>
-        <p style="color: var(--text-muted); font-size: 0.88rem; margin: 4px 0 10px;">${item.role || ""}</p>
-        <p style="font-size: 0.88rem;"><strong>Department:</strong> ${item.department || ""}</p>
-        <p style="font-size: 0.88rem;"><strong>Date:</strong> ${item.date || ""}</p>
-        <p style="font-size: 0.88rem; margin-bottom: 12px;"><strong>Status:</strong> ${item.status}</p>
-        <button type="button" class="btn btn-secondary preview-scheduled-btn" data-id="${item.id}">
+      <article class="card milestone-card" data-id="${escapeHtml(item.id)}">
+        <span class="badge">${escapeHtml(item.occasion)}</span>
+        <h3 style="overflow-wrap: anywhere; word-break: break-word;">${escapeHtml(item.staffName)}</h3>
+        <p style="color: var(--text-muted); font-size: 0.88rem; margin: 4px 0 10px;">${escapeHtml(item.role)}</p>
+        <p style="font-size: 0.88rem;"><strong>Department:</strong> ${escapeHtml(item.department)}</p>
+        <p style="font-size: 0.88rem;"><strong>Date:</strong> ${escapeHtml(item.date)}</p>
+        <p style="font-size: 0.88rem; margin-bottom: 12px;"><strong>Status:</strong> ${escapeHtml(item.status)}</p>
+        <button type="button" class="btn btn-secondary preview-scheduled-btn" data-id="${escapeHtml(item.id)}">
           Preview Sent Email
         </button>
         <div class="scheduled-preview-box" style="display: none; margin-top: 12px; padding: 12px; border-radius: 8px; background: var(--surface-alt, #f9f6f7); border: 1px solid rgba(138, 21, 56, 0.18); font-size: 0.86rem;">
-          <p style="margin: 0 0 6px;"><strong>Subject:</strong> ${subjectText}</p>
-          <p style="margin: 0 0 8px;"><strong>Scheduled For:</strong> ${scheduledWhen}</p>
-          <pre style="white-space: pre-wrap; word-break: break-word; margin: 0; font-family: inherit;">${bodyText}</pre>
+          <p style="margin: 0 0 6px;"><strong>Subject:</strong> ${escapeHtml(subjectText)}</p>
+          <p style="margin: 0 0 8px;"><strong>Scheduled For:</strong> ${escapeHtml(scheduledWhen)}</p>
+          <pre style="white-space: pre-wrap; word-break: break-word; margin: 0; font-family: inherit;">${escapeHtml(bodyText)}</pre>
         </div>
       </article>
     `;
@@ -312,121 +327,6 @@ function formatSignOffWithSender(bodyText, senderName) {
   return updated;
 }
 
-function buildReadyDraft(milestone) {
-  const occasion = getMilestoneField(milestone, ["occasion", "occasionType", "type"], "Birthday");
-  const staffName = getMilestoneField(
-    milestone,
-    ["staffName", "name", "facultyName"],
-    "Dr. Lakshmi Narayanan"
-  );
-  const department = getMilestoneField(milestone, ["department", "dept"], "ECE");
-  const role = getMilestoneField(milestone, ["role", "designation"], "Faculty Member");
-  const dateVal = getMilestoneField(milestone, ["date", "milestoneDate"], "");
-
-  const senderEl = document.getElementById("senderName");
-  const cleanSender = (senderEl && senderEl.value.trim()) || "";
-  const signOffName = cleanSender
-    ? `${cleanSender}\nAmrita Vishwa Vidyapeetham`
-    : "Amrita Vishwa Vidyapeetham";
-
-  const tpl = state.templates ? state.templates[occasion] : null;
-
-  const rawSubject =
-    getMilestoneField(milestone, ["subject", "emailSubject"], "") ||
-    (typeof tpl === "object" && tpl && tpl.subject) ||
-    `Warm ${occasion} Greetings — Amrita Vishwa Vidyapeetham`;
-
-  const rawBody =
-    (milestone && milestone._templateUpdated && (typeof tpl === "string" ? tpl : tpl && tpl.body)) ||
-    getMilestoneField(milestone, ["body", "emailBody", "draft", "message"], "") ||
-    (typeof tpl === "string" ? tpl : tpl && tpl.body) ||
-    `Respected {{name}},\n\nI extend my warmest wishes on your {{occasion}}. May the year ahead bring you good health, joy, and continued fulfillment.\n\nWarm regards,\n${signOffName}`;
-
-  const replacePlaceholders = (text) =>
-    String(text)
-      .replace(/\{\{\s*name\s*\}\}/gi, staffName)
-      .replace(/\{\{\s*staffName\s*\}\}/gi, staffName)
-      .replace(/\{\{\s*department\s*\}\}/gi, department)
-      .replace(/\{\{\s*dept\s*\}\}/gi, department)
-      .replace(/\{\{\s*role\s*\}\}/gi, role)
-      .replace(/\{\{\s*occasion\s*\}\}/gi, occasion)
-      .replace(/\{\{\s*date\s*\}\}/gi, dateVal);
-
-  const personalizedBody = replacePlaceholders(rawBody)
-    .replace(/^Respected\s+[^,\n]+,/i, `Respected ${staffName},`)
-    .replace(/On behalf of the Amrita faculty and administrative team, we extend our/gi, "I extend my")
-    .replace(/from all of us in \{\{department\}\} at Amrita/gi, "from me")
-    .replace(/from all of us at Amrita/gi, "from me")
-    .replace(/Amrita Staff Communications/gi, signOffName);
-
-  return {
-    subject: formatSubjectWithSender(replacePlaceholders(rawSubject), cleanSender),
-    body: formatSignOffWithSender(personalizedBody, cleanSender),
-    dateVal
-  };
-}
-
-function populateDraftForMilestone(milestone) {
-  if (!milestone) return;
-  const subjectEl =
-    document.getElementById("emailSubject") || document.getElementById("subjectInput");
-  const bodyEl =
-    document.getElementById("emailBody") || document.getElementById("messageDraft");
-  const scheduleEl =
-    document.getElementById("scheduleTime") || document.getElementById("scheduledDateTime");
-
-  const draft = buildReadyDraft(milestone);
-  const fullName = (milestone.staffName || "").trim();
-  const cleanBody = (draft.body || "")
-    .replace(/\{\{name\}\}/gi, fullName)
-    .replace(/\{\{department\}\}/gi, milestone.department || "")
-    .replace(/^(Dear|Respected)\s+[^,\n]+,/im, fullName ? `$1 ${fullName},` : "$1,");
-
-  if (subjectEl) subjectEl.value = draft.subject;
-  if (bodyEl) bodyEl.value = cleanBody;
-
-  if (scheduleEl) {
-    if (milestone.scheduledFor) {
-      scheduleEl.value = milestone.scheduledFor;
-    } else if (/^\d{4}-\d{2}-\d{2}$/.test(draft.dateVal)) {
-      scheduleEl.value = `${draft.dateVal}T09:00`;
-    } else if (!scheduleEl.value) {
-      scheduleEl.value = "2026-12-15T09:00";
-    }
-  }
-}
-
-function syncDraftForReview(milestone) {
-  if (!milestone) return;
-  window.__allowDraftSync = true;
-  const subjectEl =
-    document.getElementById("emailSubject") || document.getElementById("subjectInput");
-  const bodyEl =
-    document.getElementById("emailBody") || document.getElementById("messageDraft");
-  const scheduleEl =
-    document.getElementById("scheduleTime") || document.getElementById("scheduledDateTime");
-
-  const draft = buildReadyDraft(milestone);
-  const fullName = (milestone.staffName || "").trim();
-  const cleanBody = (draft.body || "")
-    .replace(/\{\{name\}\}/gi, fullName)
-    .replace(/\{\{department\}\}/gi, milestone.department || "")
-    .replace(/^(Dear|Respected)\s+[^,\n]+,/im, fullName ? `$1 ${fullName},` : "$1,");
-
-  if (subjectEl) subjectEl.value = draft.subject;
-  if (bodyEl) bodyEl.value = "";
-
-  if (scheduleEl) {
-    if (milestone.scheduledFor) {
-      scheduleEl.value = milestone.scheduledFor;
-    } else if (/^\d{4}-\d{2}-\d{2}$/.test(draft.dateVal)) {
-      scheduleEl.value = `${draft.dateVal}T09:00`;
-    } else if (!scheduleEl.value) {
-      scheduleEl.value = "2026-12-15T09:00";
-    }
-  }
-}
-
 function renderApprovalScreen() {
   const senderInput = document.getElementById("senderName");
   if (senderInput && !document.getElementById("recipientEmail")) {
@@ -456,12 +356,12 @@ function renderApprovalScreen() {
 
   if (contextBox) {
     contextBox.innerHTML = `
-      <p style="margin-top: 10px;"><strong>Name:</strong> ${milestone.staffName}</p>
-      <p><strong>Role:</strong> ${milestone.role || ""}</p>
-      <p><strong>Department:</strong> ${milestone.department || ""}</p>
-      <p><strong>Occasion:</strong> ${milestone.occasion || ""}</p>
-      <p><strong>Milestone Date:</strong> ${milestone.date || ""}</p>
-      <p><strong>Current Status:</strong> ${milestone.status || "Pending Review"}</p>
+      <p style="margin-top: 10px;"><strong>Name:</strong> ${escapeHtml(milestone.staffName)}</p>
+      <p><strong>Role:</strong> ${escapeHtml(milestone.role)}</p>
+      <p><strong>Department:</strong> ${escapeHtml(milestone.department)}</p>
+      <p><strong>Occasion:</strong> ${escapeHtml(milestone.occasion)}</p>
+      <p><strong>Milestone Date:</strong> ${escapeHtml(milestone.date)}</p>
+      <p><strong>Current Status:</strong> ${escapeHtml(milestone.status || "Pending Review")}</p>
     `;
   }
   const bodyEl =
@@ -585,11 +485,11 @@ function renderAuditTable() {
     .map(
       (log) => `
       <tr>
-        <td>${log.staffName || "—"}</td>
-        <td>${log.occasion || "—"}</td>
-        <td>${log.status || "—"}</td>
-        <td>${log.timestamp || "Just now"}</td>
-        <td>${log.reviewer || "Approver"}</td>
+        <td>${escapeHtml(log.staffName || "—")}</td>
+        <td>${escapeHtml(log.occasion || "—")}</td>
+        <td>${escapeHtml(log.status || "—")}</td>
+        <td>${escapeHtml(log.timestamp || "Just now")}</td>
+        <td>${escapeHtml(log.reviewer || "Approver")}</td>
       </tr>
     `
     )
@@ -814,7 +714,7 @@ function bindEvents() {
       const cleanBody = bodyEl ? bodyEl.value.trim() : "";
       const withoutGreetingAndSignOff = cleanBody
       .replace(/^(?:Dear|Respected)\s+[^\r\n]+(?:\r?\n)+/i, "")
-      .replace(/(?:\r?\n)*Warm regards[\s\S]*$/i, "")
+      .replace(/(?:\r?\n)*(?:Warm regards|Warmest wishes|With gratitude|Best regards|Sincerely)[\s\S]*$/i, "")
       .trim();
 
     if (!cleanBody || !withoutGreetingAndSignOff) {
@@ -827,6 +727,17 @@ function bindEvents() {
     }
     if (bodyEl) {
       bodyEl.style.borderColor = "";
+    }
+    // never send a placeholder like {{department}} to a real person
+    const subjectText = subjectEl ? subjectEl.value : "";
+    const leftover = (cleanBody + "\n" + subjectText).match(UNFILLED_PLACEHOLDER);
+    if (leftover) {
+      showToast(`Replace ${leftover[0]} with real text before approving.`, 5500);
+      if (bodyEl) {
+        bodyEl.style.borderColor = "#8A1538";
+        bodyEl.focus();
+      }
+      return;
     }
     if (!current) {
         const recipientInput = document.getElementById("recipientEmail");
@@ -876,8 +787,12 @@ function bindEvents() {
         }
         return;
       }
+      const milestoneScheduleInput =
+        document.getElementById("scheduleTime") ||
+        document.querySelector('#screen-approval input[type="datetime-local"]');
       current.subject = (subjectEl && subjectEl.value.trim()) || current.subject;
       current.body = cleanBody;
+      current.scheduledFor = (milestoneScheduleInput && milestoneScheduleInput.value) || current.scheduledFor;
       current.status = "Approved & Scheduled";
 
       addAuditEntry(current.staffName, current.occasion, "Approved & Scheduled", reviewerName);
@@ -886,7 +801,7 @@ function bindEvents() {
       showToast(`Approved & scheduled email for ${current.staffName}`);
       setActiveScreen("milestones");
       state.selectedMilestoneId = null;
-      state.templates = structuredClone(initialTemplates);
+      // saved templates are kept: approving one email must not undo HR's template edits
       if (typeof isTemplateSaved !== "undefined") isTemplateSaved = false;
 
       const occSelect =
@@ -1062,6 +977,8 @@ if (tplOccasionEl) {
       isTemplateSaved = true;
       updateProceedButtonState();
       state.milestones.forEach((m) => {
+        // an approved email keeps the exact text that was approved
+        if (m.status === "Approved & Scheduled") return;
         if (String(m.occasion).toLowerCase() === String(occ).toLowerCase()) {
           const fullName = (m.staffName || "").trim();
           const renderedBody = rawBody
@@ -1135,7 +1052,7 @@ const latestBody =
     matchingMilestone && matchingMilestone.staffName
       ? String(matchingMilestone.staffName).trim()
       : "";
-      state.syncedTemplateBody = latestBody;
+      state.syncedTemplateBody = matchingMilestone ? fillPlaceholders(latestBody, matchingMilestone) : latestBody;
       state.loadSyncedTemplateInDraft = true;
       setActiveScreen("approval");
       renderApprovalScreen();

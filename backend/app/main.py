@@ -2,7 +2,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Query
-from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -25,7 +25,7 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="Staff Email Automation", lifespan=lifespan)
-FRONTEND = Path(__file__).resolve().parents[2] / "frontend" / "src" / "index.html"
+FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend" / "src"
 
 
 def mask(email: str) -> str:
@@ -40,11 +40,6 @@ def draft_out(d: Draft, staff: Staff) -> dict:
         "subject": d.subject, "body": d.body, "status": d.status, "generated_by": d.generated_by,
         "scheduled_for": d.scheduled_for.isoformat() if d.scheduled_for else None, "error": d.error,
     }
-
-
-@app.get("/", include_in_schema=False)
-def dashboard():
-    return FileResponse(FRONTEND)
 
 
 # ---- drafts / approval ----
@@ -182,3 +177,7 @@ def analytics(db: Session = Depends(get_db), _: User = Depends(require("hr", "re
 def seed_demo(db: Session = Depends(get_db), _: User = Depends(require("admin"))):
     seed_demo_staff(db)
     return {"ok": True}
+
+
+# Dashboard: index.html plus its styles.css / app.js / sample-data.js. Mounted last so /api routes win.
+app.mount("/", StaticFiles(directory=FRONTEND_DIR, html=True), name="dashboard")

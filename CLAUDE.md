@@ -7,7 +7,8 @@ Pipeline: Staff data -> Milestone detection -> Rules -> Context -> Draft -> Appr
 ## Start here
 
 - `graphify-out/GRAPH_REPORT.md` is a map of the code (modules, central functions, how they connect). Read it before exploring. `graphify query "<question>"` answers from the graph.
-- Code lives in `backend/app/`. Dashboard is one file: `frontend/src/index.html`. Tests: `backend/tests/`.
+- Code lives in `backend/app/`. Dashboard: `frontend/src/` (`index.html`, `styles.css`, `app.js`, `sample-data.js`), served by FastAPI as static files at `/`. Tests: `backend/tests/`.
+- The dashboard is NOT wired to the API yet: it runs on `sample-data.js` and in-browser state. Anything put into `innerHTML` must go through `escapeHtml`; drafts must have no `{{placeholder}}` left (checked before approval).
 
 ## Run
 
@@ -60,6 +61,7 @@ CLI: `python -m app.cli init-db | import-csv FILE | scan | dispatch`.
 Done: milestone engine, rules, templates, guarded drafting, approval flow, scheduling, audit, duplicate guard, opt-out, analytics API, dashboard, CSV import.
 
 Not done (in rough priority):
+0. Wire the dashboard (`frontend/src/app.js`) to `/api` (drafts, approve, templates, audit, analytics) instead of `sample-data.js`. Its placeholders are `{{name}}`, the backend's are `$name`: pick one.
 1. Entra ID (Azure AD) login to replace header auth in `auth.py`. Set `AUTH_DEV=0` afterwards.
 2. `staff_dataset.xlsx` is MOCK data. Its `retirement_date` is a made-up rule (last day of the month of the 60th birthday). With real data, take retirement dates from HR; never compute them in code. After a person's retirement date, `milestones.occasions_for` drops birthdays and anniversaries.
 3. Live Graph send test with IT-approved app registration and a test mailbox (never real staff first).
