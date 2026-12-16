@@ -154,6 +154,14 @@ Then `.venv/bin/uvicorn app.main:app --reload`, or `python -m app.cli scan` / `d
 | `AUTH_DEV`, `ENTRA_TENANT_ID`, `ENTRA_CLIENT_ID` | Login (Entra ID login not built yet) |
 | `TIMEZONE` | Send times and "today" (default `Asia/Kolkata`) |
 
+## Contributing
+
+1. `git pull` first, so you start from the latest `main`.
+2. Work on a branch and open a pull request; do not push straight to `main`. This is how changes avoid overwriting each other.
+3. Run `.venv/bin/python -m pytest` in `backend/` before asking for review.
+4. Keep the dashboard on the API: no sample data or browser-only state, and pass every value shown with `innerHTML` through `escapeHtml`.
+5. Never commit real staff data, `.env` or database files.
+
 ## Recent changes
 
 **16 December 2026 (later)**
