@@ -107,7 +107,7 @@ def test_full_flow_approve_then_send(db):
     assert len(graph.MOCK_OUTBOX) == 1 and d.status == "sent"
     assert services.dispatch_due(db, datetime(2026, 6, 2)) == 0  # never twice
     actions = [a.action for a in db.query(services.AuditLog).filter_by(draft_id=d.id)]
-    assert actions == ["generated", "approved", "scheduled", "sent"]
+    assert actions == ["generated", "approved", "scheduled", "claimed", "sent"]
 
 
 def test_reject_and_cancel(db):
@@ -571,3 +571,82 @@ def test_bulk_api_roles_and_validation(monkeypatch, tmp_path):
     finally:
         main.app.dependency_overrides.clear()
         engine.dispose()
+
+
+# ---- WP2: safe dispatch ----
+def scheduled(db, **kw):
+    add_staff(db, joining_date=date(2001, 6, 1), **kw)
+    services.scan_and_draft(db, date(2026, 5, 30))
+    d = db.query(Draft).one()
+    services.approve(db, d.id, "hr")
+    return d
+
+
+DUE = datetime(2026, 6, 2)
+
+
+def test_second_dispatch_during_a_send_does_not_resend(db, monkeypatch):
+    d = scheduled(db)
+    calls, inner = [], []
+    other = sessionmaker(bind=db.get_bind(), expire_on_commit=False)
+
+    def send(*a, **k):
+        calls.append(a)
+        with other() as s:  # worker running while the button is mid-send
+            inner.append(services.dispatch_due(s, DUE))
+
+    monkeypatch.setattr(graph, "send_mail", send)
+    assert services.dispatch_due(db, DUE) == 1
+    assert (len(calls), inner, d.status) == (1, [0], "sent")
+
+
+def test_killed_after_send_becomes_needs_check_and_is_not_resent(db, monkeypatch):
+    d = scheduled(db)
+    calls = []
+
+    def killed(*a, **k):
+        calls.append(a)  # Graph took the mail, then the process died
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(graph, "send_mail", killed)
+    with pytest.raises(KeyboardInterrupt):
+        services.dispatch_due(db, DUE)
+    db.rollback()
+    assert services.dispatch_due(db, DUE) == 0
+    db.refresh(d)
+    assert d.status == "sending"  # too recent to judge
+    with pytest.raises(ValueError):
+        services.cancel(db, d.id, "hr")
+    d.claimed_at -= services.STALE_AFTER * 2
+    db.commit()
+    assert services.dispatch_due(db, DUE) == 0
+    db.refresh(d)
+    assert d.status == "needs_check" and len(calls) == 1
+    with pytest.raises(ValueError):
+        services.retry(db, d.id, "hr")
+
+
+def test_failed_is_audited_and_only_resent_by_manual_retry(db, monkeypatch):
+    d = scheduled(db)
+
+    def boom(*a, **k):
+        raise RuntimeError("graph says no")
+
+    monkeypatch.setattr(graph, "send_mail", boom)
+    services.dispatch_due(db, DUE)
+    assert d.status == "failed" and d.error == "graph says no"
+    monkeypatch.undo()
+    assert services.dispatch_due(db, DUE) == 0 and graph.MOCK_OUTBOX == []
+    services.retry(db, d.id, "hr")
+    assert services.dispatch_due(db, DUE) == 1 and d.status == "sent" and d.error is None
+    actions = [a.action for a in db.query(services.AuditLog).filter_by(draft_id=d.id).order_by(services.AuditLog.id)]
+    assert actions[-5:] == ["claimed", "failed", "retried", "claimed", "sent"]
+
+
+def test_opted_out_after_approval_is_cancelled_not_sent(db):
+    d = scheduled(db)
+    db.query(Staff).one().opted_out = True
+    db.commit()
+    assert services.dispatch_due(db, DUE) == 0
+    db.refresh(d)
+    assert d.status == "cancelled" and graph.MOCK_OUTBOX == []

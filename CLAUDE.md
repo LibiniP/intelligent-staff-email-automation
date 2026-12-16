@@ -44,7 +44,8 @@ CLI: `python -m app.cli init-db | import-csv FILE | scan | dispatch`.
 
 1. **Never invent facts.** Emails use only fields from the DB. Template placeholders are limited to `ALLOWED_FIELDS` in `personalize.py` (`$name $department $designation $years $duration`); a new one must be added there and filled in `build_context`. Unknown placeholders are rejected on template save and at draft time. Every email passes `validate_message()` on create, edit, approve and send. Service length is completed time only (`service_length`). `guard()` rejects AI output with unverified numbers or a missing name; keep it strict.
 2. **Human approval** for `ALWAYS_REVIEW` occasions (retirement, promotion, silver_jubilee) regardless of rule settings.
-3. **No duplicates.** The `Draft` unique constraint (staff, occasion, year) is the backstop. Do not remove it.
+3. **Send at most once.** Only the dispatcher that moved a row `scheduled` -> `sending` may send it. Never resend automatically; stale rows go to `needs_check`. SQLite is development only.
+3b. **No duplicates.** The `Draft` unique constraint (staff, occasion, year) is the backstop. Do not remove it.
 4. **Audit everything.** Each state change calls `services.audit`. Do not log full emails or other PII in audit detail; the API masks recipient addresses.
 5. **Least privilege.** Graph needs only `Mail.Send` (restricted to the one sender mailbox) and read access to staff. Do not ask for more.
 6. **Real staff data never goes in git.** `data/` is gitignored except `sample_staff.csv`. Use fake data in tests and examples. Never commit `.env`.

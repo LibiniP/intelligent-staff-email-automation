@@ -68,7 +68,7 @@ class Draft(Base):
     occasion_date: Mapped[date] = mapped_column(Date)
     subject: Mapped[str] = mapped_column(String(200))
     body: Mapped[str] = mapped_column(Text)
-    # pending, approved, rejected, scheduled, sent, failed, cancelled
+    # pending, approved, rejected, scheduled, sending, sent, failed, needs_check, cancelled
     status: Mapped[str] = mapped_column(String(20), default="pending")
     scheduled_for: Mapped[datetime | None] = mapped_column(DateTime, default=None)
     generated_by: Mapped[str] = mapped_column(String(20), default="template")
@@ -78,6 +78,9 @@ class Draft(Base):
     error: Mapped[str | None] = mapped_column(Text, default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=local_now)
     sent_at: Mapped[datetime | None] = mapped_column(DateTime, default=None)
+    # set by whichever dispatcher took the row; a send is only ever made by its claimer
+    claimed_at: Mapped[datetime | None] = mapped_column(DateTime, default=None)
+    claimed_by: Mapped[str | None] = mapped_column(String(80), default=None)
 
 
 class AuditLog(Base):

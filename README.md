@@ -103,7 +103,7 @@ Mock data only (the fictional staff in `staff_dataset.xlsx`).
 | Detection | Birthdays, joining anniversaries, service milestones (5, 10, 15, 20, 30, 35, 40 years), Silver Jubilee (25) and retirement. No birthday or anniversary mail after a retirement date. |
 | Drafting | Templates are filled from verified fields only. Years of service count completed time only (retirement says, for example, "24 years and 4 months"). Unknown placeholders are rejected. The server refuses an empty subject or body, a leftover placeholder or a subject over 200 characters on create, edit, approve and send. Optional AI polish is discarded if it adds a number or drops the name. |
 | Approval | Retirement, promotion and Silver Jubilee always need a human. Birthdays can auto-schedule. |
-| Sending | Approved drafts go out at the set hour (India time) through Microsoft Graph. Status is saved after each email so a crash cannot cause a resend. |
+| Sending | Approved drafts go out at the set hour (India time) through Microsoft Graph. **Delivery is at most once:** a dispatcher claims each row (`sending`) before calling Graph, so two cannot send it. A row stuck in `sending` for 15 minutes becomes `needs_check` for HR to verify and is never resent automatically. A `failed` email is resent only if HR clicks Retry. SQLite lacks the row locking this relies on, so use Postgres for anything real. |
 | Safety | One email per person per occasion per year (database rule), masked addresses in the API, and an audit log entry for every action. |
 
 ## Run locally

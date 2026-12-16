@@ -128,6 +128,12 @@ def cancel(draft_id: int, db: Session = Depends(get_db), u: User = Depends(requi
     return draft_out(d, db.get(Staff, d.staff_id))
 
 
+@app.post("/api/drafts/{draft_id}/retry")
+def retry(draft_id: int, db: Session = Depends(get_db), u: User = Depends(require("hr"))):
+    d = _act(services.retry, db, draft_id, u.name)
+    return draft_out(d, db.get(Staff, d.staff_id))
+
+
 # ---- jobs ----
 @app.post("/api/jobs/scan")
 def scan(db: Session = Depends(get_db), u: User = Depends(require("hr"))):
