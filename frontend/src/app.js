@@ -1,128 +1,57 @@
-// Dashboard for the staff email backend. All data comes from /api; nothing is kept only in the browser.
-// Dev auth: every request sends X-User / X-Role (see backend/app/auth.py). Replace once Entra ID login exists.
-
-const API_ROLE = "hr";
-
-const OCCASION_LABELS = {
-  birthday: "Birthday",
-  joining_anniversary: "Joining Anniversary",
-  service_milestone: "Service Milestone",
-  silver_jubilee: "Silver Jubilee (25 Years)",
-  retirement: "Retirement",
-  promotion: "Promotion"
-};
-
-const STATUS_LABELS = {
-  pending: "Pending Review",
-  scheduled: "Approved & Scheduled",
-  sent: "Sent",
-  failed: "Failed",
-  rejected: "Rejected",
-  cancelled: "Cancelled"
-};
-
-const AUDIT_LABELS = {
-  generated: "Draft Generated",
-  regenerated: "Draft Updated from Template",
-  edited: "Draft Edited",
-  approved: "Approved",
-  scheduled: "Scheduled",
-  rescheduled: "Send Time Set",
-  rejected: "Rejected",
-  cancelled: "Cancelled",
-  sent: "Sent",
-  failed: "Send Failed",
-  generation_failed: "Template Error",
-  template_updated: "Template Updated",
-  rule_updated: "Rule Updated"
-};
-
-const label = (map, key) => map[key] || key || "—";
-
-// Every value put into innerHTML goes through this: staff names, subjects and typed
-// text must never be able to inject markup or scripts.
-function escapeHtml(value) {
-  return String(value ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
-
-// Left-over template placeholders ($name, ${name}, {{name}}) must never reach a real person.
-const UNFILLED_PLACEHOLDER = /\$\{?[A-Za-z_]\w*\}?|\{\{\s*\w+\s*\}\}/;
+const initialMilestones =
+  typeof INITIAL_MILESTONES !== "undefined" && Array.isArray(INITIAL_MILESTONES)
+    ? INITIAL_MILESTONES
+    : [];
+const initialTemplates =
+  typeof INITIAL_TEMPLATES !== "undefined" && typeof INITIAL_TEMPLATES === "object"
+    ? INITIAL_TEMPLATES
+    : {};
+const initialAuditLogs =
+  typeof INITIAL_AUDIT_LOGS !== "undefined" && Array.isArray(INITIAL_AUDIT_LOGS)
+    ? INITIAL_AUDIT_LOGS
+    : [];
 
 const state = {
-  drafts: [],
-  templates: [],
-  rules: [],
-  audit: [],
-  analytics: null,
+  milestones: [...initialMilestones],
+  templates: structuredClone(initialTemplates),
+  auditLogs: [...initialAuditLogs],
   activeScreen: "milestones",
   selectedOccasion: "All",
+  statusFilter: "All Pending",
   searchQuery: "",
-  selectedDraftId: null,
-  templateSaved: false
+  selectedMilestoneId: null,
+  fromMilestoneReview: false,
+  currentUserRole: "Admin",
+  selectedDraftIds: [],
+  aiGroupConfirmed: {},
+  previewedDraftIds: []
 };
 
-const $ = (id) => document.getElementById(id);
-const selectedDraft = () => state.drafts.find((d) => d.id === state.selectedDraftId) || null;
-const templateFor = (occasion) => state.templates.find((t) => t.occasion === occasion && t.active) || null;
-const ruleFor = (occasion) => state.rules.find((r) => r.occasion === occasion) || null;
-
-// ---------- API ----------
-
-async function api(path, { method = "GET", body } = {}) {
-  const sender = ($("senderName") && $("senderName").value.trim()) || "Dashboard user";
-  const res = await fetch(`/api${path}`, {
-    method,
-    headers: { "Content-Type": "application/json", "X-User": sender, "X-Role": API_ROLE },
-    body: body === undefined ? undefined : JSON.stringify(body)
-  });
-  if (!res.ok) {
-    let detail = res.statusText;
-    try {
-      const data = await res.json();
-      detail = Array.isArray(data.detail) ? data.detail.map((d) => d.msg).join("; ") : data.detail || detail;
-    } catch (_) { /* not JSON */ }
-    throw new Error(detail);
-  }
-  return res.json();
-}
-
-function showBanner(message) {
-  const banner = $("apiBanner");
-  if (!banner) return;
-  banner.style.display = message ? "block" : "none";
-  banner.innerHTML = message ? `<p>${escapeHtml(message)}</p>` : "";
-}
-
-async function loadAll() {
-  try {
-    const [drafts, templates, rules, audit, analytics] = await Promise.all([
-      api("/drafts"), api("/templates"), api("/rules"), api("/audit?limit=200"), api("/analytics")
-    ]);
-    Object.assign(state, { drafts, templates, rules, audit, analytics });
-    showBanner("");
-  } catch (err) {
-    showBanner(`Cannot reach the backend (${err.message}). Start it with: cd backend && .venv/bin/uvicorn app.main:app --reload, then reload this page.`);
-  }
-  renderAll();
-}
-
-// ---------- celebration and toast (unchanged look) ----------
-
 const OCCASION_CELEBRATIONS = {
-  birthday: { emojis: ["🎉", "✨", "🌸", "🎊", "🎈", "💫"], poppers: true, count: 34 },
-  silver_jubilee: { emojis: ["🏅", "✨", "🥂", "🌟", "🎗️"], poppers: true, count: 28 },
-  service_milestone: { emojis: ["🏅", "🌟", "✨", "🎉"], poppers: true, count: 24 },
-  joining_anniversary: { emojis: ["🌟", "✨", "🌿", "🎉"], poppers: false, count: 20 },
-  retirement: { emojis: ["🌺", "💐", "🌸", "✨", "🍃"], poppers: false, count: 24 }
+  "Birthday": {
+    emojis: ["🎉", "✨", "🌸", "🎊", "🎈", "💫"],
+    poppers: true,
+    count: 34
+  },
+  "Silver Jubilee (25 Years)": {
+    emojis: ["🏅", "✨", "🥂", "🌟", "🎗️"],
+    poppers: true,
+    count: 28
+  },
+  "Joining Anniversary": {
+    emojis: ["🌟", "✨", "🌿", "🎉"],
+    poppers: false,
+    count: 20
+  },
+  "Retirement": {
+    emojis: ["🌺", "💐", "🌸", "✨", "🍃"],
+    poppers: false,
+    count: 24
+  }
 };
 
 function getCelebrationLayer() {
-  let layer = $("celebrationLayer");
+  let layer = document.getElementById("celebrationLayer");
   if (!layer) {
     layer = document.createElement("div");
     layer.id = "celebrationLayer";
@@ -133,7 +62,8 @@ function getCelebrationLayer() {
 }
 
 function triggerCelebration(occasion) {
-  const config = OCCASION_CELEBRATIONS[occasion] || OCCASION_CELEBRATIONS.joining_anniversary;
+  const config =
+    OCCASION_CELEBRATIONS[occasion] || OCCASION_CELEBRATIONS["Joining Anniversary"];
   const layer = getCelebrationLayer();
 
   if (config.poppers) {
@@ -150,34 +80,23 @@ function triggerCelebration(occasion) {
     const piece = document.createElement("span");
     piece.className = "confetti-particle";
     piece.textContent = config.emojis[Math.floor(Math.random() * config.emojis.length)];
+
+    const leftPercent = Math.random() * 100;
     const delaySec = Math.random() * 0.65;
     const durationSec = 2.6 + Math.random() * 1.6;
     const swayPx = (Math.random() > 0.5 ? 1 : -1) * (25 + Math.random() * 45);
-    piece.style.left = `${Math.random() * 100}%`;
-    piece.style.fontSize = `${(1.05 + Math.random() * 0.7).toFixed(2)}rem`;
+    const fontSizeRem = 1.05 + Math.random() * 0.7;
+
+    piece.style.left = `${leftPercent}%`;
+    piece.style.fontSize = `${fontSizeRem.toFixed(2)}rem`;
     piece.style.animationDelay = `${delaySec.toFixed(2)}s`;
     piece.style.setProperty("--fall-duration", `${durationSec.toFixed(2)}s`);
     piece.style.setProperty("--sway-x", `${swayPx.toFixed(0)}px`);
+
     layer.appendChild(piece);
     setTimeout(() => piece.remove(), (delaySec + durationSec + 0.2) * 1000);
   }
 }
-
-function showToast(message, durationMs = 2600) {
-  let toast = $("toastBanner");
-  if (!toast) {
-    toast = document.createElement("div");
-    toast.id = "toastBanner";
-    toast.className = "toast-banner";
-    document.body.appendChild(toast);
-  }
-  toast.textContent = message;
-  toast.classList.add("show");
-  clearTimeout(toast._hideTimer);
-  toast._hideTimer = setTimeout(() => toast.classList.remove("show"), durationMs);
-}
-
-// ---------- screens ----------
 
 const SCREEN_TITLES = {
   milestones: "Upcoming Occasions",
@@ -189,100 +108,603 @@ const SCREEN_TITLES = {
 };
 
 function setActiveScreen(screenName) {
+  if (screenName === "templates" && state.currentUserRole !== "Admin") {
+    showToast("Templates & Rules is restricted to Admin.", 3500);
+    screenName = "milestones";
+  }
+
   state.activeScreen = screenName;
-  $("screenTitle").textContent = SCREEN_TITLES[screenName] || "Dashboard";
-  document.querySelectorAll(".nav-btn").forEach((btn) => btn.classList.toggle("active", btn.dataset.screen === screenName));
-  document.querySelectorAll(".screen").forEach((sec) => sec.classList.toggle("active", sec.id === `screen-${screenName}`));
-  if (screenName === "templates") renderTemplatesScreen();
-  if (screenName === "approval") renderApprovalScreen();
+  const titleEl = document.getElementById("screenTitle");
+  if (screenName === "templates" && !state._keepReviewRecipient) {
+    state.fromMilestoneReview = false;
+  }
+  if (titleEl) {
+    titleEl.textContent = SCREEN_TITLES[screenName] || "Dashboard";
+  }
+
+  document.querySelectorAll(".nav-btn").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.screen === screenName);
+  });
+
+  document.querySelectorAll(".screen").forEach((sec) => {
+    sec.classList.toggle("active", sec.id === `screen-${screenName}`);
+  });
+  if (screenName === "approval") {
+    if (!state.fromMilestoneReview) {
+      state.selectedMilestoneId = null;
+    }
+    state.fromMilestoneReview = false;
+    const s = document.getElementById("senderName");
+    const r = document.getElementById("recipientEmail");
+    const sub = document.getElementById("emailSubject");
+    const b = document.getElementById("emailBody");
+    const dt = document.getElementById("scheduleDateTime");
+    const rej = document.getElementById("rejectReasonInput");
+    if (s) s.value = "";
+    if (r) r.value = "";
+    if (sub) sub.value = "";
+    if (b) b.value = "";
+    if (dt) dt.value = "";
+    if (rej) rej.value = "";
+  }
+  renderAll();
+  if (screenName === "approval") {
+    const senderReset = document.getElementById("senderName");
+    if (senderReset) senderReset.value = "";
+    const schedReset = document.getElementById("scheduleDateTime");
+    if (schedReset) schedReset.value = "";
+    const dt =
+      document.getElementById("scheduleDateTime") ||
+      document.getElementById("scheduledDate") ||
+      document.querySelector('#screen-approval input[type="datetime-local"]');
+    if (dt) dt.value = "";
+
+    const activeMilestone = state.selectedMilestoneId
+      ? state.milestones.find((m) => String(m.id) === String(state.selectedMilestoneId))
+      : null;
+    if (activeMilestone) {
+      populateDraftForMilestone(activeMilestone);
+    }
+  }
 }
 
-// Some screens sit outside <main> in the markup; move them in so they lay out like the others.
-function placeSecondaryScreensInMain() {
-  const mainEl = document.querySelector("main.main-content");
-  const topbar = mainEl && mainEl.querySelector("header.topbar");
-  if (!mainEl) return;
-  ["screen-templates", "screen-audit", "screen-analytics"].forEach((id) => {
-    const sec = $(id);
-    if (sec && sec.parentElement !== mainEl) {
-      mainEl.insertBefore(sec, topbar ? topbar.nextSibling : null);
-    }
+function isAiAssistedDraft(item) {
+  return String(item?.generated_by || "").toLowerCase() === "llm";
+}
+
+function getFilteredMilestones() {
+  return state.milestones.filter((item) => {
+    const matchesOccasion =
+      !state.selectedOccasion ||
+      state.selectedOccasion === "All" ||
+      state.selectedOccasion === "All Occasions" ||
+      item.occasion === state.selectedOccasion;
+
+    const query = (state.searchQuery || "").trim().toLowerCase();
+    const matchesSearch =
+      !query ||
+      String(item.staffName || "").toLowerCase().includes(query) ||
+      String(item.department || "").toLowerCase().includes(query) ||
+      String(item.role || "").toLowerCase().includes(query) ||
+      String(item.occasion || "").toLowerCase().includes(query);
+
+    const isNotScheduled = item.status !== "Approved & Scheduled";
+    const matchesStatus =
+      state.statusFilter === "Rejected"
+        ? item.status === "Rejected"
+        : item.status !== "Rejected";
+
+    return isNotScheduled && matchesStatus && matchesOccasion && matchesSearch;
   });
 }
 
-function draftCard(d, extra = "") {
-  return `
-    <article class="card milestone-card" data-id="${escapeHtml(d.id)}">
-      <span class="badge">${escapeHtml(label(OCCASION_LABELS, d.occasion))}</span>
-      <h3 style="overflow-wrap: anywhere;">${escapeHtml(d.staff_full || d.staff)}</h3>
-      <p style="color: var(--text-muted); font-size: 0.88rem; margin: 4px 0 10px;">${escapeHtml(d.designation)}</p>
-      <p style="font-size: 0.88rem;"><strong>Department:</strong> ${escapeHtml(d.department)}</p>
-      <p style="font-size: 0.88rem;"><strong>Date:</strong> ${escapeHtml(d.occasion_date)}</p>
-      <p style="font-size: 0.88rem; margin-bottom: 14px;"><strong>Status:</strong> ${escapeHtml(label(STATUS_LABELS, d.status))}</p>
-      ${extra}
-    </article>`;
+function groupDraftsByOccasionAndDate(items) {
+  const groupsMap = new Map();
+  items.forEach((item) => {
+    const occ = item.occasion || "General";
+    const dt = item.date || "Unscheduled Date";
+    const key = `${occ}__${dt}`;
+    if (!groupsMap.has(key)) {
+      groupsMap.set(key, {
+        key,
+        occasion: occ,
+        date: dt,
+        items: []
+      });
+    }
+    groupsMap.get(key).items.push(item);
+  });
+  return Array.from(groupsMap.values());
+}
+
+function getBodyPreviewText(item) {
+  const raw = item.body || item.draftBody || "";
+  return raw.replace(/\s+/g, " ").trim().slice(0, 120) || "No draft message yet.";
+}
+
+function updateBulkActionBar() {
+  const bar = document.getElementById("bulkActionBar");
+  const countEl = document.getElementById("bulkSelectedCount");
+  const bulkApproveBtn = document.getElementById("bulkApproveBtn");
+  const bulkRejectBtn = document.getElementById("bulkRejectBtn");
+  const bulkRejectInput = document.getElementById("bulkRejectReasonInput");
+  if (!bar) return;
+
+  const canBulkApprove = state.currentUserRole !== "Coordinator";
+  const selectedItems = state.milestones.filter((m) =>
+    state.selectedDraftIds.includes(String(m.id))
+  );
+
+  if (selectedItems.length === 0) {
+    bar.style.display = "none";
+    return;
+  }
+
+  bar.style.display = "flex";
+  if (countEl) {
+    countEl.textContent = `${selectedItems.length} draft(s) selected`;
+  }
+
+  if (bulkApproveBtn) {
+    bulkApproveBtn.style.display = canBulkApprove ? "" : "none";
+    const hasUnconfirmedAi = selectedItems.some((item) => {
+      if (!isAiAssistedDraft(item)) return false;
+      const groupKey = `${item.occasion || "General"}__${item.date || "Unscheduled Date"}`;
+      const groupConfirmed = Boolean(state.aiGroupConfirmed[groupKey]);
+      const rowPreviewed = state.previewedDraftIds.includes(String(item.id));
+      return !groupConfirmed && !rowPreviewed;
+    });
+    bulkApproveBtn.disabled = hasUnconfirmedAi;
+    bulkApproveBtn.title = hasUnconfirmedAi
+      ? "Preview an AI-assisted draft or tick the AI confirmation box in its group first."
+      : "";
+  }
+
+  if (bulkRejectBtn) bulkRejectBtn.style.display = "";
+  if (bulkRejectInput) bulkRejectInput.style.display = "";
+}
+
+function renderBulkResultBanner(summary) {
+  const banner = document.getElementById("bulkResultBanner");
+  if (!banner) return;
+  if (!summary) {
+    banner.style.display = "none";
+    banner.innerHTML = "";
+    return;
+  }
+  banner.style.display = "block";
+  banner.innerHTML = summary;
 }
 
 function renderMilestones() {
-  const container = $("milestonesList");
-  const query = state.searchQuery.trim().toLowerCase();
-  const items = state.drafts.filter((d) =>
-    d.status === "pending" &&
-    (state.selectedOccasion === "All" || d.occasion === state.selectedOccasion) &&
-    (!query || [d.staff_full, d.staff, d.department, label(OCCASION_LABELS, d.occasion)]
-      .some((v) => String(v || "").toLowerCase().includes(query)))
+  const container = document.getElementById("milestonesList");
+  if (!container) return;
+
+  const filtered = getFilteredMilestones();
+  updateBulkActionBar();
+
+  if (filtered.length === 0) {
+    container.innerHTML = `<div class="card"><p>No matching staff milestones or drafts found.</p></div>`;
+    return;
+  }
+
+  const canBulkApprove = state.currentUserRole !== "Coordinator";
+  const groups = groupDraftsByOccasionAndDate(filtered);
+
+  container.innerHTML = groups
+    .map((group) => {
+      const groupIds = group.items.map((i) => String(i.id));
+      const allGroupSelected =
+        groupIds.length > 0 && groupIds.every((id) => state.selectedDraftIds.includes(id));
+      const hasAiInGroup = group.items.some((i) => isAiAssistedDraft(i));
+      const isGroupAiConfirmed = Boolean(state.aiGroupConfirmed[group.key]);
+
+      const rowsHtml = group.items
+        .map((item) => {
+          const idStr = String(item.id);
+          const checked = state.selectedDraftIds.includes(idStr) ? "checked" : "";
+          const aiDraft = isAiAssistedDraft(item);
+          const badgeClass = aiDraft ? "badge-ai" : "badge-template";
+          const badgeLabel = aiDraft ? "AI-assisted" : "template";
+          const subjectLine =
+            item.subject || `Warm ${item.occasion} Greetings — Amrita Vishwa Vidyapeetham`;
+          const failReason = item._validationError
+            ? `<p class="draft-error-text">Validation failed: ${item._validationError}</p>`
+            : "";
+          const rejectNote =
+            item.status === "Rejected" && item.rejectionReason
+              ? `<p class="draft-error-text">Rejected reason: ${item.rejectionReason}</p>`
+              : "";
+
+          return `
+            <div class="draft-review-row ${item._validationError ? "row-failed" : ""}" data-id="${item.id}">
+              <div class="draft-row-main">
+                <input type="checkbox" class="draft-select-checkbox" data-id="${item.id}" ${checked} />
+                <div class="draft-row-content">
+                  <div class="draft-row-top">
+                    <strong>${item.staffName}</strong>
+                    <span class="source-badge ${badgeClass}">${badgeLabel}</span>
+                    <span style="font-size: 0.8rem; color: var(--text-muted);">${item.status || "Pending Review"}</span>
+                  </div>
+                  <p style="font-size: 0.84rem; color: var(--text-muted);">
+                    ${item.role || ""} ${item.department ? `• ${item.department}` : ""}
+                  </p>
+                  <p style="font-size: 0.86rem; margin-top: 4px;"><strong>Subject:</strong> ${subjectLine}</p>
+                  <p class="draft-preview-snippet">${getBodyPreviewText(item)}</p>
+                  ${failReason}
+                  ${rejectNote}
+                </div>
+              </div>
+              <div class="draft-row-actions">
+                <button type="button" class="btn btn-primary open-draft-btn" data-id="${item.id}">
+                  Open Draft
+                </button>
+              </div>
+            </div>
+          `;
+        })
+        .join("");
+
+      const aiGuardHtml =
+        canBulkApprove && hasAiInGroup
+          ? `<label class="ai-guard-label">
+               <input type="checkbox" class="ai-group-confirm-checkbox" data-group-key="${group.key}" ${isGroupAiConfirmed ? "checked" : ""} />
+               Confirm AI-assisted group review
+             </label>`
+          : "";
+
+      const selectAllHtml = canBulkApprove
+        ? `<label class="ai-guard-label" style="color: var(--text-main);">
+             <input type="checkbox" class="group-select-all-checkbox" data-group-key="${group.key}" ${allGroupSelected ? "checked" : ""} />
+             Select all in group (${group.items.length})
+           </label>`
+        : "";
+
+      return `
+        <section class="review-group-card" data-group-key="${group.key}">
+          <div class="review-group-header">
+            <div class="review-group-title-wrap">
+              <span class="badge" style="margin-bottom: 0;">${group.occasion}</span>
+              <strong>Date: ${group.date}</strong>
+            </div>
+            <div class="review-group-actions">
+              ${aiGuardHtml}
+              ${selectAllHtml}
+            </div>
+          </div>
+          <div class="review-rows-list">
+            ${rowsHtml}
+          </div>
+        </section>
+      `;
+    })
+    .join("");
+}
+
+function renderScheduledMilestones() {
+  const container = document.getElementById("scheduledList");
+  if (!container) return;
+
+  const scheduledItems = [
+    ...state.milestones.filter((item) => item.status === "Approved & Scheduled"),
+    ...(state.customScheduled || []).map((c) => ({
+      id: c.id,
+      occasion: c.occasion || "Custom Email",
+      staffName: c.recipientEmail,
+      role: c.role || "Direct Recipient",
+      department: c.department || "—",
+      date: c.scheduledFor ? c.scheduledFor.slice(0, 10) : "Scheduled",
+      scheduledFor: c.scheduledFor,
+      subject: c.subject,
+      body: c.body,
+      status: c.status || "Approved & Scheduled"
+    }))
+  ];
+
+  if (scheduledItems.length === 0) {
+    container.innerHTML = `<div class="card"><p>No approved &amp; scheduled milestones yet.</p></div>`;
+    return;
+  }
+
+  container.innerHTML = scheduledItems
+    .map((item) => {
+      const occasionLabel = item.occasion || "Milestone";
+      const rawSubject = item.subject || `Warm ${occasionLabel} Greetings — Amrita Vishwa Vidyapeetham`;
+      const subjectText =
+        item.occasion && !new RegExp(item.occasion, "i").test(rawSubject)
+          ? rawSubject.replace(
+              /Warm\s+.+?\s+Greetings/i,
+              `Warm ${item.occasion} Greetings`
+            )
+          : rawSubject;
+      let bodyText = item.body || item.draftBody || "No message body recorded.";
+      if (item.occasion === "Birthday" && /25 years|silver jubilee/i.test(bodyText)) {
+        bodyText = bodyText.replace(
+          /Heartfelt congratulations on completing 25 years of service at Amrita\. Your legacy in [^\n.]+ is deeply valued\./i,
+          "Wishing you a joyful birthday and a wonderful year ahead."
+        );
+      }
+      const scheduledWhen = item.scheduledFor || item.date || "Scheduled";
+
+      return `
+      <article class="card milestone-card" data-id="${item.id}">
+        <span class="badge">${item.occasion}</span>
+        <h3 style="overflow-wrap: anywhere; word-break: break-word;">${item.staffName}</h3>
+        <p style="color: var(--text-muted); font-size: 0.88rem; margin: 4px 0 10px;">${item.role || ""}</p>
+        <p style="font-size: 0.88rem;"><strong>Department:</strong> ${item.department || ""}</p>
+        <p style="font-size: 0.88rem;"><strong>Date:</strong> ${item.date || ""}</p>
+        <p style="font-size: 0.88rem; margin-bottom: 12px;"><strong>Status:</strong> ${item.status}</p>
+        <button type="button" class="btn btn-secondary preview-scheduled-btn" data-id="${item.id}">
+          Preview Sent Email
+        </button>
+        <div class="scheduled-preview-box" style="display: none; margin-top: 12px; padding: 12px; border-radius: 8px; background: var(--surface-alt, #f9f6f7); border: 1px solid rgba(138, 21, 56, 0.18); font-size: 0.86rem;">
+          <p style="margin: 0 0 6px;"><strong>Subject:</strong> ${subjectText}</p>
+          <p style="margin: 0 0 8px;"><strong>Scheduled For:</strong> ${scheduledWhen}</p>
+          <pre style="white-space: pre-wrap; word-break: break-word; margin: 0; font-family: inherit;">${bodyText}</pre>
+        </div>
+      </article>
+    `;
+    })
+    .join("");
+}
+
+function getMilestoneField(m, keys, fallback = "") {
+  if (!m) return fallback;
+  for (const k of keys) {
+    if (m[k] !== undefined && m[k] !== null && String(m[k]).trim() !== "") {
+      return String(m[k]);
+    }
+  }
+  return fallback;
+}
+
+function formatSubjectWithSender(subjectText, senderName) {
+  const cleanSender = (senderName || "").trim();
+  let raw = String(subjectText || "").trim();
+
+  raw = raw
+    .replace(/\s*—\s*[^—]+?,\s*Amrita Vishwa Vidyapeetham$/i, "")
+    .replace(/\s*—\s*Amrita Vishwa Vidyapeetham$/i, "")
+    .replace(/\s*—\s*Amrita$/i, "")
+    .replace(/\s+at\s+Amrita$/i, "");
+
+  return cleanSender
+    ? `${raw} — ${cleanSender}, Amrita Vishwa Vidyapeetham`
+    : `${raw} — Amrita Vishwa Vidyapeetham`;
+}
+
+function formatSignOffWithSender(bodyText, senderName) {
+  const cleanSender = (senderName || "").trim();
+  const signOffBlock = cleanSender
+    ? `${cleanSender}\nAmrita Vishwa Vidyapeetham`
+    : "Amrita Vishwa Vidyapeetham";
+
+  const updated = String(bodyText || "");
+  const signOffPattern =
+    /((?:Warm regards|With gratitude|Warmest wishes|Best regards|Sincerely),\s*\n)([\s\S]*)$/i;
+
+  if (signOffPattern.test(updated)) {
+    return updated.replace(signOffPattern, `$1${signOffBlock}`);
+  }
+  return updated;
+}
+
+function replaceTemplatePlaceholders(text, milestone) {
+  const occasion = getMilestoneField(milestone, ["occasion", "occasionType", "type"], "Birthday");
+  const staffName = getMilestoneField(
+    milestone,
+    ["staffName", "name", "facultyName"],
+    "Dr. Lakshmi Narayanan"
   );
+  const department = getMilestoneField(milestone, ["department", "dept"], "ECE");
+  const role = getMilestoneField(milestone, ["role", "designation"], "Faculty Member");
+  const dateVal = getMilestoneField(milestone, ["date", "milestoneDate"], "");
 
-  if (items.length === 0) {
-    container.innerHTML = `<div class="card"><p>No occasions waiting for review. Click <strong>Scan for Occasions</strong> to look for upcoming ones.</p></div>`;
+  return String(text || "")
+    .replace(/\{\{\s*name\s*\}\}/gi, staffName)
+    .replace(/\{\{\s*staffName\s*\}\}/gi, staffName)
+    .replace(/\{\{\s*department\s*\}\}/gi, department)
+    .replace(/\{\{\s*dept\s*\}\}/gi, department)
+    .replace(/\{\{\s*role\s*\}\}/gi, role)
+    .replace(/\{\{\s*occasion\s*\}\}/gi, occasion)
+    .replace(/\{\{\s*date\s*\}\}/gi, dateVal);
+}
+
+function buildReadyDraft(milestone) {
+  const occasion = getMilestoneField(milestone, ["occasion", "occasionType", "type"], "Birthday");
+  const staffName = getMilestoneField(
+    milestone,
+    ["staffName", "name", "facultyName"],
+    "Dr. Lakshmi Narayanan"
+  );
+  const dateVal = getMilestoneField(milestone, ["date", "milestoneDate"], "");
+
+  const senderEl = document.getElementById("senderName");
+  const cleanSender = (senderEl && senderEl.value.trim()) || "";
+  const signOffName = cleanSender
+    ? `${cleanSender}\nAmrita Vishwa Vidyapeetham`
+    : "Amrita Vishwa Vidyapeetham";
+
+  const tpl = state.templates ? state.templates[occasion] : null;
+
+  const rawSubject =
+    getMilestoneField(milestone, ["subject", "emailSubject"], "") ||
+    (typeof tpl === "object" && tpl && tpl.subject) ||
+    `Warm ${occasion} Greetings — Amrita Vishwa Vidyapeetham`;
+
+  const rawBody =
+    (milestone && milestone._templateUpdated && (typeof tpl === "string" ? tpl : tpl && tpl.body)) ||
+    getMilestoneField(milestone, ["body", "emailBody", "draft", "message"], "") ||
+    (typeof tpl === "string" ? tpl : tpl && tpl.body) ||
+    `Respected {{name}},\n\nI extend my warmest wishes on your {{occasion}}. May the year ahead bring you good health, joy, and continued fulfillment.\n\nWarm regards,\n${signOffName}`;
+
+  const personalizedBody = replaceTemplatePlaceholders(rawBody, milestone)
+    .replace(/^Respected\s+[^,\n]+,/i, `Respected ${staffName},`)
+    .replace(/On behalf of the Amrita faculty and administrative team, we extend our/gi, "I extend my")
+    .replace(/from all of us in \{\{department\}\} at Amrita/gi, "from me")
+    .replace(/from all of us at Amrita/gi, "from me")
+    .replace(/Amrita Staff Communications/gi, signOffName);
+
+  return {
+    subject: formatSubjectWithSender(replaceTemplatePlaceholders(rawSubject, milestone), cleanSender),
+    body: formatSignOffWithSender(personalizedBody, cleanSender),
+    dateVal
+  };
+}
+
+function populateDraftForMilestone(milestone) {
+  if (!milestone) return;
+  const subjectEl =
+    document.getElementById("emailSubject") || document.getElementById("subjectInput");
+  const bodyEl =
+    document.getElementById("emailBody") || document.getElementById("messageDraft");
+  const scheduleEl =
+    document.getElementById("scheduleTime") || document.getElementById("scheduledDateTime");
+
+  const draft = buildReadyDraft(milestone);
+  const fullName = (milestone.staffName || "").trim();
+  const cleanBody = (draft.body || "")
+    .replace(/\{\{name\}\}/gi, fullName)
+    .replace(/\{\{department\}\}/gi, milestone.department || "")
+    .replace(/^(Dear|Respected)\s+[^,\n]+,/im, fullName ? `$1 ${fullName},` : "$1,");
+
+  if (subjectEl) subjectEl.value = draft.subject;
+  if (bodyEl) bodyEl.value = cleanBody;
+
+  if (scheduleEl) {
+    if (milestone.scheduledFor) {
+      scheduleEl.value = milestone.scheduledFor;
+    } else if (/^\d{4}-\d{2}-\d{2}$/.test(draft.dateVal)) {
+      scheduleEl.value = `${draft.dateVal}T09:00`;
+    } else if (!scheduleEl.value) {
+      scheduleEl.value = "2026-12-15T09:00";
+    }
+  }
+}
+
+function syncDraftForReview(milestone) {
+  if (!milestone) return;
+  window.__allowDraftSync = true;
+  const subjectEl =
+    document.getElementById("emailSubject") || document.getElementById("subjectInput");
+  const bodyEl =
+    document.getElementById("emailBody") || document.getElementById("messageDraft");
+  const scheduleEl =
+    document.getElementById("scheduleTime") || document.getElementById("scheduledDateTime");
+
+  const draft = buildReadyDraft(milestone);
+  const fullName = (milestone.staffName || "").trim();
+  const cleanBody = (draft.body || "")
+    .replace(/\{\{name\}\}/gi, fullName)
+    .replace(/\{\{department\}\}/gi, milestone.department || "")
+    .replace(/^(Dear|Respected)\s+[^,\n]+,/im, fullName ? `$1 ${fullName},` : "$1,");
+
+  if (subjectEl) subjectEl.value = draft.subject;
+  if (bodyEl) bodyEl.value = cleanBody;
+
+  if (scheduleEl) {
+    if (milestone.scheduledFor) {
+      scheduleEl.value = milestone.scheduledFor;
+    } else if (/^\d{4}-\d{2}-\d{2}$/.test(draft.dateVal)) {
+      scheduleEl.value = `${draft.dateVal}T09:00`;
+    } else if (!scheduleEl.value) {
+      scheduleEl.value = "2026-12-15T09:00";
+    }
+  }
+}
+
+function renderAiDiffPanel(milestone) {
+  const diffPanel = document.getElementById("aiDiffPanel");
+  const tplOut = document.getElementById("aiTemplateText");
+  const aiOut = document.getElementById("aiGeneratedText");
+  if (!diffPanel || !tplOut || !aiOut) return;
+
+  if (!milestone || !isAiAssistedDraft(milestone)) {
+    diffPanel.style.display = "none";
     return;
   }
-  container.innerHTML = items
-    .map((d) => draftCard(d, `<button type="button" class="btn btn-primary review-btn" data-id="${escapeHtml(d.id)}">Review &amp; Celebrate</button>`))
-    .join("");
+
+  const tplObj = state.templates ? state.templates[milestone.occasion] : null;
+  const baseTplText =
+    milestone.template_body ||
+    (typeof tplObj === "string" ? tplObj : tplObj && tplObj.body) ||
+    "";
+  const resolvedTpl = replaceTemplatePlaceholders(baseTplText, milestone);
+
+  tplOut.textContent = resolvedTpl;
+  aiOut.textContent = milestone.body || milestone.draftBody || "";
+  diffPanel.style.display = "block";
 }
 
-function renderScheduled() {
-  const container = $("scheduledList");
-  const items = state.drafts.filter((d) => ["scheduled", "sent", "failed"].includes(d.status));
-  if (items.length === 0) {
-    container.innerHTML = `<div class="card"><p>No approved &amp; scheduled emails yet.</p></div>`;
+function renderApprovalScreen() {
+  const senderInput = document.getElementById("senderName");
+  if (senderInput && !document.getElementById("recipientEmail")) {
+    const fieldWrap = document.createElement("div");
+    fieldWrap.style.marginTop = "12px";
+    fieldWrap.innerHTML = `
+      <label for="recipientEmail" style="display: block; font-weight: 600; margin-bottom: 6px;">Receiver's Email ID</label>
+      <input type="email" id="recipientEmail" placeholder="e.g., receiver@amrita.edu" style="width: 100%; padding: 10px 12px; border: 1px solid var(--border, #d8ced1); border-radius: 8px;" />
+    `;
+    const senderBlock = senderInput.parentElement;
+    if (senderBlock && senderBlock.parentElement) {
+      senderBlock.parentElement.insertBefore(fieldWrap, senderBlock.nextSibling);
+    }
+  }
+
+  const contextBox = document.getElementById("contextDetails");
+  const milestone = state.selectedMilestoneId
+    ? state.milestones.find((m) => String(m.id) === String(state.selectedMilestoneId))
+    : null;
+
+  if (!milestone) {
+    if (contextBox) {
+      contextBox.innerHTML = `<p>Custom email draft — enter receiver's email ID, subject, and message.</p>`;
+    }
+    renderAiDiffPanel(null);
     return;
   }
-  container.innerHTML = items
-    .map((d) => draftCard(d, `
-      <button type="button" class="btn btn-secondary preview-scheduled-btn">Preview Email</button>
-      ${d.status === "scheduled" ? `<button type="button" class="btn btn-secondary cancel-scheduled-btn" data-id="${escapeHtml(d.id)}" style="margin-left: 8px;">Cancel</button>` : ""}
-      <div class="scheduled-preview-box" style="display: none; margin-top: 12px; padding: 12px; border-radius: 8px; background: var(--surface-alt, #f9f6f7); border: 1px solid rgba(138, 21, 56, 0.18); font-size: 0.86rem;">
-        <p style="margin: 0 0 6px;"><strong>To:</strong> ${escapeHtml(d.to)}</p>
-        <p style="margin: 0 0 6px;"><strong>Subject:</strong> ${escapeHtml(d.subject)}</p>
-        <p style="margin: 0 0 8px;"><strong>${d.status === "sent" ? "Sent" : "Scheduled For"}:</strong> ${escapeHtml(formatWhen(d.scheduled_for))}</p>
-        ${d.error ? `<p style="margin: 0 0 8px; color: #8A1538;"><strong>Error:</strong> ${escapeHtml(d.error)}</p>` : ""}
-        <pre style="white-space: pre-wrap; word-break: break-word; margin: 0; font-family: inherit;">${escapeHtml(d.body)}</pre>
-      </div>`))
-    .join("");
-}
 
-function formatWhen(iso) {
-  if (!iso) return "—";
-  const dt = new Date(iso);
-  return isNaN(dt) ? iso : dt.toLocaleString("en-IN", { year: "numeric", month: "short", day: "2-digit", hour: "2-digit", minute: "2-digit" });
-}
+  const sourceLabel = isAiAssistedDraft(milestone) ? "AI-assisted" : "template";
+  if (contextBox) {
+    contextBox.innerHTML = `
+      <p style="margin-top: 10px;"><strong>Name:</strong> ${milestone.staffName} <span class="source-badge ${isAiAssistedDraft(milestone) ? "badge-ai" : "badge-template"}">${sourceLabel}</span></p>
+      <p><strong>Role:</strong> ${milestone.role || ""}</p>
+      <p><strong>Department:</strong> ${milestone.department || ""}</p>
+      <p><strong>Occasion:</strong> ${milestone.occasion || ""}</p>
+      <p><strong>Milestone Date:</strong> ${milestone.date || ""}</p>
+      <p><strong>Current Status:</strong> ${milestone.status || "Pending Review"}</p>
+    `;
+  }
 
-// ---------- templates ----------
+  renderAiDiffPanel(milestone);
 
-function fillForPreview(text, d) {
-  const values = d
-    ? { name: d.staff_full || d.staff, department: d.department, designation: d.designation }
-    : {};
-  return String(text || "").replace(/\$\{?([A-Za-z_]\w*)\}?/g, (whole, key) =>
-    values[key] ? values[key] : `[${key.charAt(0).toUpperCase() + key.slice(1)}]`);
+  const bodyEl =
+    document.getElementById("emailBody") ||
+    document.getElementById("messageDraft") ||
+    document.querySelector("#screen-approval textarea");
+
+  if (bodyEl && state.loadSyncedTemplateInDraft) {
+    bodyEl.value =
+      state.syncedTemplateBody ||
+      milestone.draftBody ||
+      milestone.body ||
+      "";
+    state.loadSyncedTemplateInDraft = false;
+  }
 }
 
 function ensureStationeryPreview() {
-  let preview = $("stationeryPreviewCard");
+  const screen = document.getElementById("screen-templates");
+  if (!screen) return null;
+
+  let preview = document.getElementById("stationeryPreviewCard");
   if (!preview) {
-    const hostCard = $("templateEditor").closest(".card") || $("screen-templates");
+    const bodyEl =
+      document.getElementById("templateBody") ||
+      document.getElementById("templateEditor") ||
+      screen.querySelector("textarea");
+    const hostCard = bodyEl ? bodyEl.closest(".card") || screen : screen;
+
     preview = document.createElement("div");
     preview.id = "stationeryPreviewCard";
     preview.className = "stationery-preview";
@@ -290,313 +712,827 @@ function ensureStationeryPreview() {
     preview.innerHTML = `
       <div class="stationery-header">
         <span class="stationery-crest">Amrita Vishwa Vidyapeetham</span>
-        <span class="stationery-seal" id="stationerySeal"></span>
+        <span class="stationery-seal" id="stationerySeal">Birthday</span>
       </div>
-      <div class="stationery-body" id="stationeryPreviewBody"></div>`;
+      <div class="stationery-body" id="stationeryPreviewBody"></div>
+    `;
     hostCard.appendChild(preview);
   }
   return preview;
 }
 
-function updateStationeryPreview() {
+function updateStationeryPreview(occasionName, rawText) {
   ensureStationeryPreview();
-  const occasion = $("templateOccasionSelect").value;
-  $("stationerySeal").textContent = label(OCCASION_LABELS, occasion);
-  // the preview shows the selected person where known; numbers like $years show as [Years]
-  $("stationeryPreviewBody").textContent = fillForPreview($("templateEditor").value, selectedDraft());
+  const sealEl = document.getElementById("stationerySeal");
+  const bodyOut = document.getElementById("stationeryPreviewBody");
+  if (!sealEl || !bodyOut) return;
+
+  const resolved = (rawText || "")
+    .replace(/\{\{name\}\}/gi, "[Recipient Name]")
+    .replace(/\{\{department\}\}/gi, "[Department]")
+    .replace(/\{\{role\}\}/gi, "[Role]")
+    .replace(/\{\{occasion\}\}/gi, occasionName || "Milestone");
+
+  sealEl.textContent = occasionName || "Milestone";
+  bodyOut.textContent = resolved;
+}
+
+function loadTemplateForOccasion(occasionName) {
+  const tpl = state.templates ? state.templates[occasionName] : null;
+  const bodyEl =
+    document.getElementById("templateBody") ||
+    document.getElementById("templateEditor") ||
+    document.querySelector("#screen-templates textarea");
+  const approvalEl =
+    document.getElementById("requireApproval") ||
+    document.querySelector('#screen-templates input[type="checkbox"]');
+
+  if (tpl) {
+    const text = typeof tpl === "string" ? tpl : tpl.body || "";
+    if (bodyEl) bodyEl.value = text;
+    if (approvalEl && typeof tpl === "object") {
+      approvalEl.checked = Boolean(tpl.requiresApproval);
+    }
+  }
+
+  updateStationeryPreview(occasionName, bodyEl ? bodyEl.value : "");
 }
 
 function renderTemplatesScreen() {
-  const select = $("templateOccasionSelect");
-  const d = selectedDraft();
-  Array.from(select.options).forEach((opt) => {
-    const locked = d && opt.value !== d.occasion;
-    opt.hidden = Boolean(locked);
-    opt.disabled = Boolean(locked);
-  });
-  if (d) select.value = d.occasion;
-  loadTemplateIntoEditor(select.value);
+  const selectEl =
+    document.getElementById("templateOccasionSelect") ||
+    document.getElementById("templateOccasion") ||
+    document.querySelector("#screen-templates select");
+  const editorEl =
+    document.getElementById("templateEditor") ||
+    document.getElementById("templateBody") ||
+    document.querySelector("#screen-templates textarea");
+
+  if (!selectEl || !editorEl) return;
+
+  const occasion = selectEl.value || "Birthday";
+  const tpl = state.templates ? state.templates[occasion] : null;
+  const bodyText =
+    typeof tpl === "string"
+      ? tpl
+      : (tpl && tpl.body) ||
+        `Respected {{name}},\n\nI extend my warmest wishes on your {{occasion}}. May the year ahead bring you good health, joy, and continued fulfillment.\n\nWarm regards,\n{{senderName}}`;
+
+  editorEl.value = bodyText;
+  updateStationeryPreview(occasion, bodyText);
 }
-
-function loadTemplateIntoEditor(occasion) {
-  const t = templateFor(occasion);
-  $("templateSubject").value = t ? t.subject : "";
-  $("templateEditor").value = t ? t.body : "";
-  $("templateFeedback").textContent = t ? "" : "No template exists for this occasion yet.";
-  state.templateSaved = false;
-  updateProceedButtonState();
-  updateStationeryPreview();
-}
-
-function updateProceedButtonState() {
-  const btn = $("proceedToDraftBtn");
-  const ready = state.templateSaved && selectedDraft();
-  btn.disabled = !ready;
-  btn.classList.toggle("btn-locked", !ready);
-  btn.classList.toggle("btn-primary", Boolean(ready));
-  btn.title = selectedDraft() ? "" : "Pick a person on Upcoming Occasions first";
-}
-
-async function saveTemplate() {
-  const t = templateFor($("templateOccasionSelect").value);
-  const feedback = $("templateFeedback");
-  if (!t) return showToast("No template exists for this occasion.");
-  try {
-    await api(`/templates/${t.id}`, {
-      method: "PUT",
-      body: { subject: $("templateSubject").value.trim(), body: $("templateEditor").value.trim() }
-    });
-    const d = selectedDraft();
-    // re-render this person's pending draft from the saved template (server fills the facts)
-    if (d && d.status === "pending") await api(`/drafts/${d.id}/regenerate`, { method: "POST" });
-    await loadAll();
-    state.templateSaved = true;
-    feedback.style.color = "";
-    feedback.textContent = `Saved template for ${label(OCCASION_LABELS, t.occasion)}.`;
-    showToast(`Saved "${label(OCCASION_LABELS, t.occasion)}" template.`);
-  } catch (err) {
-    state.templateSaved = false;
-    feedback.style.color = "#8A1538";
-    feedback.textContent = `Not saved: ${err.message}`;
-  }
-  updateProceedButtonState();
-}
-
-// ---------- draft & approval ----------
-
-function formatSubjectWithSender(subjectText, senderName) {
-  const sender = (senderName || "").trim();
-  const raw = String(subjectText || "").trim()
-    .replace(/\s*—\s*[^—]+?,\s*Amrita Vishwa Vidyapeetham$/i, "")
-    .replace(/\s*—\s*Amrita Vishwa Vidyapeetham$/i, "");
-  return sender ? `${raw} — ${sender}, Amrita Vishwa Vidyapeetham` : raw;
-}
-
-const SIGN_OFF = /((?:Warm regards|With gratitude|Warmest wishes|With appreciation|With sincere gratitude|With respect and gratitude|Best regards|Sincerely),\s*\n)([\s\S]*)$/i;
-
-function formatSignOffWithSender(bodyText, senderName) {
-  const sender = (senderName || "").trim();
-  const block = sender ? `${sender}\nAmrita Vishwa Vidyapeetham` : "Amrita Administration";
-  const text = String(bodyText || "");
-  return SIGN_OFF.test(text) ? text.replace(SIGN_OFF, `$1${block}`) : text;
-}
-
-function syncSenderEverywhere() {
-  const sender = $("senderName").value;
-  $("emailSubject").value = formatSubjectWithSender($("emailSubject").value, sender);
-  $("emailBody").value = formatSignOffWithSender($("emailBody").value, sender);
-}
-
-function defaultSendTime(d) {
-  if (d.scheduled_for) return d.scheduled_for.slice(0, 16);
-  const rule = ruleFor(d.occasion);
-  const hour = String(rule ? rule.send_hour : 9).padStart(2, "0");
-  return `${d.occasion_date}T${hour}:00`;
-}
-
-function renderApprovalScreen() {
-  const d = selectedDraft();
-  const enabled = Boolean(d && d.status === "pending");
-  ["emailSubject", "emailBody", "scheduleTime", "approveBtn", "deleteDraftBtn"].forEach((id) => { $(id).disabled = !enabled; });
-  if (!d) {
-    $("draftRecipient").innerHTML = "Pick a person on <strong>Upcoming Occasions</strong> and click <strong>Review &amp; Celebrate</strong> to open their draft.";
-    $("emailSubject").value = "";
-    $("emailBody").value = "";
-    $("scheduleTime").value = "";
-    return;
-  }
-  $("draftRecipient").innerHTML =
-    `<strong>To:</strong> ${escapeHtml(d.staff_full || d.staff)} (${escapeHtml(d.to)}) · ${escapeHtml(label(OCCASION_LABELS, d.occasion))} on ${escapeHtml(d.occasion_date)}`;
-  $("emailSubject").value = d.subject;
-  $("emailBody").value = d.body;
-  $("scheduleTime").value = defaultSendTime(d);
-  if ($("senderName").value.trim()) syncSenderEverywhere();
-}
-
-function flag(el, message) {
-  showToast(message, 5500);
-  el.style.borderColor = "#8A1538";
-  el.focus();
-}
-
-async function approveDraft() {
-  const d = selectedDraft();
-  const senderEl = $("senderName"), bodyEl = $("emailBody"), subjectEl = $("emailSubject"), timeEl = $("scheduleTime");
-  [senderEl, bodyEl, subjectEl, timeEl].forEach((el) => { el.style.borderColor = ""; });
-  if (!d) return showToast("Pick a person on Upcoming Occasions first.");
-
-  if (!senderEl.value.trim()) return flag(senderEl, "Please enter your name in 'Your Name (Sender)' before approving.");
-  const body = bodyEl.value.trim();
-  const core = body.replace(/^(?:Dear|Respected)\s+[^\r\n]+(?:\r?\n)+/i, "").replace(SIGN_OFF, "").trim();
-  if (!core) return flag(bodyEl, "Missing body: please write a message before approving & scheduling.");
-  if (!subjectEl.value.trim()) return flag(subjectEl, "Please enter a subject line.");
-  const leftover = `${subjectEl.value}\n${body}`.match(UNFILLED_PLACEHOLDER);
-  if (leftover) return flag(bodyEl, `Replace ${leftover[0]} with real text before approving.`);
-  if (timeEl.value && new Date(timeEl.value) < new Date(Date.now() - 60000)) {
-    return flag(timeEl, "The scheduled time is in the past. Pick a later time.");
-  }
-
-  try {
-    if (subjectEl.value.trim() !== d.subject || body !== d.body.trim()) {
-      await api(`/drafts/${d.id}/edit`, { method: "POST", body: { subject: subjectEl.value.trim(), body } });
-    }
-    await api(`/drafts/${d.id}/approve`, { method: "POST", body: { scheduled_for: timeEl.value || null } });
-  } catch (err) {
-    return showToast(`Not approved: ${err.message}`, 6000);
-  }
-  triggerCelebration(d.occasion);
-  showToast(`Approved & scheduled email for ${d.staff_full || d.staff}`);
-  state.selectedDraftId = null;
-  await loadAll();
-  setActiveScreen("milestones");
-}
-
-function clearDraftBody() {
-  // keeps greeting and sign-off, clears the middle so the reviewer can rewrite it; nothing is saved until Approve
-  const bodyEl = $("emailBody");
-  const greeting = (bodyEl.value.match(/^(?:Dear|Respected)\s+[^,\r\n]+,/im) || ["Dear,"])[0];
-  const signOff = (bodyEl.value.match(SIGN_OFF) || [""])[0];
-  bodyEl.value = `${greeting}\n\n\n\n${signOff}`.trimEnd();
-  const cursor = `${greeting}\n\n`.length;
-  bodyEl.focus();
-  bodyEl.setSelectionRange(cursor, cursor);
-  showToast("Message body cleared. Write a new message, then approve.");
-}
-
-// ---------- audit & analytics ----------
 
 function renderAuditTable() {
-  const tbody = $("auditTableBody");
-  if (state.audit.length === 0) {
+  const tbody = document.getElementById("auditTableBody");
+  if (!tbody) return;
+
+  if (!Array.isArray(state.auditLogs) || state.auditLogs.length === 0) {
     tbody.innerHTML = `<tr><td colspan="5">No communication or audit events recorded yet.</td></tr>`;
     return;
   }
-  tbody.innerHTML = state.audit
-    .map((a) => {
-      // template edits have no person: detail is "<occasion> v<version>"
-      const [tplOccasion, tplVersion] = a.action === "template_updated" ? String(a.detail || "").split(" ") : [];
-      const who = a.staff || (tplOccasion ? `Template ${tplVersion || ""}`.trim() : "—");
-      const occasion = a.occasion || tplOccasion;
-      return `
+
+  tbody.innerHTML = state.auditLogs
+    .map(
+      (log) => `
       <tr>
-        <td>${escapeHtml(who)}</td>
-        <td>${escapeHtml(occasion ? label(OCCASION_LABELS, occasion) : "—")}</td>
-        <td>${escapeHtml(label(AUDIT_LABELS, a.action))}</td>
-        <td>${escapeHtml(formatWhen(a.at))}</td>
-        <td>${escapeHtml(a.actor)}</td>
-      </tr>`;
-    })
+        <td>${log.staffName || "—"}</td>
+        <td>${log.occasion || "—"}</td>
+        <td>${log.status || "—"}${log.batchId ? ` <span style="color: var(--text-muted); font-size: 0.78rem;">(${log.batchId})</span>` : ""}</td>
+        <td>${log.timestamp || "Just now"}</td>
+        <td>${log.reviewer || "Approver"}</td>
+      </tr>
+    `
+    )
     .join("");
 }
 
 function renderAnalytics() {
-  const a = state.analytics || { by_status: {}, total: 0, audit_records: 0 };
-  $("kpiTotal").textContent = a.total || 0;
-  $("kpiPending").textContent = a.by_status.pending || 0;
-  $("kpiScheduled").textContent = (a.by_status.scheduled || 0) + (a.by_status.sent || 0);
-  $("kpiAudit").textContent = a.audit_records || 0;
+  const total = state.milestones.length;
+  const pending = state.milestones.filter((m) => m.status === "Pending Review").length;
+  const approved = state.milestones.filter(
+    (m) => m.status === "Approved & Scheduled" || m.status === "Approved"
+  ).length;
+  const auditCount = state.auditLogs.length;
+
+  const kpiTotal = document.getElementById("kpiTotal");
+  const kpiPending = document.getElementById("kpiPending");
+  const kpiScheduled = document.getElementById("kpiScheduled");
+  const kpiApproved = document.getElementById("kpiApproved");
+  const kpiAudit = document.getElementById("kpiAudit");
+
+  if (kpiTotal) kpiTotal.textContent = total;
+  if (kpiPending) kpiPending.textContent = pending;
+  if (kpiScheduled) kpiScheduled.textContent = approved;
+  if (kpiApproved) kpiApproved.textContent = approved;
+  if (kpiAudit) kpiAudit.textContent = auditCount;
+}
+
+function applyRoleVisibility() {
+  const role = state.currentUserRole || "Admin";
+  const templatesNav = document.querySelector('.nav-btn[data-screen="templates"]');
+  if (templatesNav) {
+    templatesNav.style.display = role === "Admin" ? "" : "none";
+  }
+  if (role !== "Admin" && state.activeScreen === "templates") {
+    setActiveScreen("milestones");
+  }
 }
 
 function renderAll() {
+  applyRoleVisibility();
   renderMilestones();
-  renderScheduled();
+  renderScheduledMilestones();
+  renderApprovalScreen();
+  renderTemplatesScreen();
   renderAuditTable();
   renderAnalytics();
-  if (state.activeScreen === "approval") renderApprovalScreen();
 }
 
-// ---------- events ----------
-
-function bindEvents() {
-  document.querySelectorAll(".nav-btn").forEach((btn) =>
-    btn.addEventListener("click", () => {
-      // opening Templates from the menu is a general edit, not one person's review
-      if (btn.dataset.screen === "templates" && state.activeScreen !== "templates") state.selectedDraftId = null;
-      setActiveScreen(btn.dataset.screen);
-    }));
-
-  $("occasionFilter").addEventListener("change", (e) => { state.selectedOccasion = e.target.value; renderMilestones(); });
-  $("searchInput").addEventListener("input", (e) => { state.searchQuery = e.target.value; renderMilestones(); });
-
-  $("milestonesList").addEventListener("click", (e) => {
-    const card = e.target.closest(".milestone-card");
-    if (!card) return;
-    const d = state.drafts.find((x) => String(x.id) === card.dataset.id);
-    if (!d) return;
-    state.selectedDraftId = d.id;
-    setActiveScreen("templates");
-    triggerCelebration(d.occasion);
+function addAuditEntry(staffName, occasion, status, reviewer = "Faculty Coordinator", batchId = null) {
+  const now = new Date();
+  const formatted = now.toLocaleString("en-IN", {
+    year: "numeric",
+    month: "short",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit"
   });
 
-  $("templateOccasionSelect").addEventListener("change", (e) => loadTemplateIntoEditor(e.target.value));
-  ["templateEditor", "templateSubject"].forEach((id) =>
-    $(id).addEventListener("input", () => {
-      state.templateSaved = false;
-      updateProceedButtonState();
-      updateStationeryPreview();
-    }));
-  $("saveTemplateBtn").addEventListener("click", saveTemplate);
-  $("proceedToDraftBtn").addEventListener("click", () => {
-    if (!state.templateSaved) return showToast("Please save the template first before proceeding.", 4500);
-    setActiveScreen("approval");
+  state.auditLogs.unshift({
+    staffName,
+    occasion,
+    status,
+    timestamp: formatted,
+    reviewer,
+    batchId
   });
+}
 
-  $("senderName").addEventListener("input", () => {
-    syncSenderEverywhere();
-    // remembered per browser so every action (cancel, scan...) is logged under the right name
-    try { localStorage.setItem("senderName", $("senderName").value.trim()); } catch (_) { /* storage off */ }
-  });
-  $("approveBtn").addEventListener("click", approveDraft);
-  $("deleteDraftBtn").addEventListener("click", clearDraftBody);
+function syncSenderEverywhere() {
+  const senderEl = document.getElementById("senderName");
+  const subjectEl =
+    document.getElementById("emailSubject") || document.getElementById("subjectInput");
+  const bodyEl =
+    document.getElementById("emailBody") || document.getElementById("messageDraft");
 
-  $("scheduledList").addEventListener("click", async (e) => {
-    const previewBtn = e.target.closest(".preview-scheduled-btn");
-    if (previewBtn) {
-      const box = previewBtn.closest(".milestone-card").querySelector(".scheduled-preview-box");
-      const hidden = box.style.display === "none";
-      box.style.display = hidden ? "block" : "none";
-      previewBtn.textContent = hidden ? "Hide Preview" : "Preview Email";
-      return;
-    }
-    const cancelBtn = e.target.closest(".cancel-scheduled-btn");
-    if (cancelBtn && confirm("Cancel this scheduled email? It will not be sent.")) {
-      try {
-        await api(`/drafts/${cancelBtn.dataset.id}/cancel`, { method: "POST" });
-        showToast("Scheduled email cancelled.");
-        await loadAll();
-      } catch (err) {
-        showToast(`Not cancelled: ${err.message}`, 6000);
+  if (!senderEl) return;
+  const senderVal = senderEl.value;
+
+  if (subjectEl) {
+    subjectEl.value = formatSubjectWithSender(subjectEl.value, senderVal);
+  }
+  if (bodyEl) {
+    bodyEl.value = formatSignOffWithSender(bodyEl.value, senderVal);
+  }
+}
+
+function showToast(message, durationMs = 2600) {
+  let toast = document.getElementById("toastBanner");
+  if (!toast) {
+    toast = document.createElement("div");
+    toast.id = "toastBanner";
+    toast.className = "toast-banner";
+    document.body.appendChild(toast);
+  }
+  toast.textContent = message;
+  toast.classList.add("show");
+  clearTimeout(toast._hideTimer);
+  toast._hideTimer = setTimeout(() => {
+    toast.classList.remove("show");
+  }, durationMs);
+}
+
+function placeSecondaryScreensInMain() {
+  const mainEl = document.querySelector("main.main-content");
+  if (!mainEl) return;
+
+  const topbar = mainEl.querySelector("header.topbar");
+  const ids = ["screen-templates", "screen-audit", "screen-analytics"];
+
+  ids.forEach((id) => {
+    const sec = document.getElementById(id);
+    if (!sec) return;
+    if (sec.parentElement !== mainEl) {
+      if (topbar && topbar.nextSibling) {
+        mainEl.insertBefore(sec, topbar.nextSibling);
+      } else {
+        mainEl.appendChild(sec);
       }
     }
   });
+}
 
-  $("scanBtn").addEventListener("click", async () => {
-    try {
-      const r = await api("/jobs/scan", { method: "POST" });
-      showToast(r.created ? `${r.created} new draft(s) ready for review.` : "No new occasions due right now.");
-      await loadAll();
-    } catch (err) {
-      showToast(`Scan failed: ${err.message}`, 6000);
+function validateDraftForApproval(subjectText, bodyText) {
+  const subj = String(subjectText || "").trim();
+  const body = String(bodyText || "").trim();
+  if (!subj) {
+    return "Subject line cannot be empty.";
+  }
+  if (subj.length > 200) {
+    return "Subject line exceeds 200 characters.";
+  }
+  if (!body) {
+    return "Message body cannot be empty.";
+  }
+  const withoutGreetingAndSignOff = body
+    .replace(/^(?:Dear|Respected)\s+[^\r\n]+(?:\r?\n)+/i, "")
+    .replace(/(?:\r?\n)*Warm regards[\s\S]*$/i, "")
+    .trim();
+  if (!withoutGreetingAndSignOff) {
+    return "Message body is missing greeting/body content.";
+  }
+  if (/\$[a-zA-Z_][a-zA-Z0-9_]*/.test(subj) || /\$[a-zA-Z_][a-zA-Z0-9_]*/.test(body)) {
+    return "Draft contains an unresolved $placeholder.";
+  }
+  return null;
+}
+
+function bindEvents() {
+  document.querySelectorAll(".nav-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (btn.dataset.screen) {
+        setActiveScreen(btn.dataset.screen);
+      }
+    });
+  });
+
+  const roleSwitcher = document.getElementById("roleSwitcher");
+  if (roleSwitcher) {
+    roleSwitcher.addEventListener("change", (e) => {
+      state.currentUserRole = e.target.value || "Admin";
+      if (state.currentUserRole === "Coordinator") {
+        state.selectedDraftIds = [];
+      }
+      renderAll();
+      showToast(`Switched active role to ${state.currentUserRole}`);
+    });
+  }
+
+  const occasionFilter = document.getElementById("occasionFilter");
+  if (occasionFilter) {
+    occasionFilter.addEventListener("change", (e) => {
+      state.selectedOccasion = e.target.value;
+      renderMilestones();
+    });
+  }
+
+  const statusFilter = document.getElementById("statusFilter");
+  if (statusFilter) {
+    statusFilter.addEventListener("change", (e) => {
+      state.statusFilter = e.target.value;
+      renderMilestones();
+    });
+  }
+
+  const searchInput = document.getElementById("searchInput");
+  if (searchInput) {
+    searchInput.addEventListener("input", (e) => {
+      state.searchQuery = e.target.value;
+      renderMilestones();
+    });
+  }
+
+  const milestonesList = document.getElementById("milestonesList");
+  if (milestonesList) {
+    milestonesList.addEventListener("change", (e) => {
+      if (e.target.classList.contains("draft-select-checkbox")) {
+        const idStr = String(e.target.dataset.id);
+        if (e.target.checked) {
+          if (!state.selectedDraftIds.includes(idStr)) {
+            state.selectedDraftIds.push(idStr);
+          }
+        } else {
+          state.selectedDraftIds = state.selectedDraftIds.filter((x) => x !== idStr);
+        }
+        renderMilestones();
+        return;
+      }
+
+      if (e.target.classList.contains("group-select-all-checkbox")) {
+        const groupKey = e.target.dataset.groupKey;
+        const groups = groupDraftsByOccasionAndDate(getFilteredMilestones());
+        const targetGroup = groups.find((g) => g.key === groupKey);
+        if (!targetGroup) return;
+        const groupIds = targetGroup.items.map((i) => String(i.id));
+
+        if (e.target.checked) {
+          groupIds.forEach((idStr) => {
+            if (!state.selectedDraftIds.includes(idStr)) {
+              state.selectedDraftIds.push(idStr);
+            }
+          });
+        } else {
+          state.selectedDraftIds = state.selectedDraftIds.filter((idStr) => !groupIds.includes(idStr));
+        }
+        renderMilestones();
+        return;
+      }
+
+      if (e.target.classList.contains("ai-group-confirm-checkbox")) {
+        const groupKey = e.target.dataset.groupKey;
+        state.aiGroupConfirmed[groupKey] = Boolean(e.target.checked);
+        updateBulkActionBar();
+      }
+    });
+
+    milestonesList.addEventListener("click", (e) => {
+      const openBtn = e.target.closest(".open-draft-btn");
+      const card = e.target.closest(".draft-review-row");
+      if (!openBtn && !card) return;
+      if (e.target.matches('input[type="checkbox"]')) return;
+
+      const clickedId = openBtn ? openBtn.dataset.id : card.dataset.id;
+      const chosen = state.milestones.find((m) => String(m.id) === String(clickedId));
+      if (!chosen) return;
+
+      const idStr = String(chosen.id);
+      if (!state.previewedDraftIds.includes(idStr)) {
+        state.previewedDraftIds.push(idStr);
+      }
+
+      state.selectedMilestoneId = idStr;
+      state.fromMilestoneReview = true;
+      setActiveScreen("approval");
+      populateDraftForMilestone(chosen);
+      triggerCelebration(chosen.occasion);
+    });
+  }
+
+  const bulkApproveBtn = document.getElementById("bulkApproveBtn");
+  if (bulkApproveBtn) {
+    bulkApproveBtn.addEventListener("click", () => {
+      if (state.currentUserRole === "Coordinator") {
+        showToast("Coordinators cannot perform bulk approval.", 4000);
+        return;
+      }
+
+      const selectedItems = state.milestones.filter((m) =>
+        state.selectedDraftIds.includes(String(m.id))
+      );
+      if (selectedItems.length === 0) return;
+
+      const batchId = `BATCH-${Date.now()}`;
+      let successCount = 0;
+      const failures = [];
+
+      selectedItems.forEach((item) => {
+        const err = validateDraftForApproval(item.subject, item.body || item.draftBody);
+        if (err) {
+          item._validationError = err;
+          failures.push(`${item.staffName}: ${err}`);
+        } else {
+          delete item._validationError;
+          item.status = "Approved & Scheduled";
+          successCount += 1;
+          addAuditEntry(
+            item.staffName,
+            item.occasion,
+            "Approved & Scheduled",
+            state.currentUserRole,
+            batchId
+          );
+        }
+      });
+
+      state.selectedDraftIds = state.selectedDraftIds.filter((idStr) => {
+        const found = state.milestones.find((m) => String(m.id) === idStr);
+        return found && found.status !== "Approved & Scheduled";
+      });
+
+      renderAll();
+
+      if (failures.length > 0) {
+        renderBulkResultBanner(
+          `<strong>Batch ${batchId}:</strong> ${successCount} approved &amp; scheduled, ${failures.length} stayed pending — ${failures.join(" | ")}`
+        );
+        showToast(`${successCount} approved, ${failures.length} failed validation.`, 5000);
+      } else {
+        renderBulkResultBanner(
+          `<strong>Batch ${batchId}:</strong> All ${successCount} selected drafts approved &amp; scheduled.`
+        );
+        triggerCelebration("Joining Anniversary");
+        showToast(`Bulk approved ${successCount} draft(s) (${batchId}).`);
+      }
+    });
+  }
+
+  const bulkRejectBtn = document.getElementById("bulkRejectBtn");
+  if (bulkRejectBtn) {
+    bulkRejectBtn.addEventListener("click", () => {
+      const reasonInput = document.getElementById("bulkRejectReasonInput");
+      const reason = reasonInput ? reasonInput.value.trim() : "";
+      if (!reason) {
+        showToast("Please enter a shared rejection reason before rejecting selected drafts.", 4500);
+        if (reasonInput) {
+          reasonInput.style.borderColor = "#8A1538";
+          reasonInput.focus();
+        }
+        return;
+      }
+      if (reasonInput) reasonInput.style.borderColor = "";
+
+      const selectedItems = state.milestones.filter((m) =>
+        state.selectedDraftIds.includes(String(m.id))
+      );
+      if (selectedItems.length === 0) return;
+
+      const batchId = `REJECT-BATCH-${Date.now()}`;
+      selectedItems.forEach((item) => {
+        item.status = "Rejected";
+        item.rejectionReason = reason;
+        addAuditEntry(
+          item.staffName,
+          item.occasion,
+          `Rejected (${reason})`,
+          state.currentUserRole,
+          batchId
+        );
+      });
+
+      state.selectedDraftIds = [];
+      if (reasonInput) reasonInput.value = "";
+      renderAll();
+      renderBulkResultBanner(
+        `<strong>${batchId}:</strong> Rejected ${selectedItems.length} draft(s) with reason: "${reason}".`
+      );
+      showToast(`Rejected ${selectedItems.length} selected draft(s).`);
+    });
+  }
+
+  const approveBtn = document.getElementById("approveBtn");
+  if (approveBtn) {
+    approveBtn.addEventListener("click", () => {
+      const senderInput =
+        document.getElementById("senderName") ||
+        document.querySelector('#screen-review input[type="text"]');
+      const reviewerName = senderInput ? senderInput.value.trim() : "";
+
+      if (!reviewerName) {
+        showToast("Please enter your name in 'Your Name (Sender)' before approving.", 5500);
+        if (senderInput) {
+          senderInput.style.borderColor = "#8A1538";
+          senderInput.focus();
+        }
+        return;
+      }
+
+      if (senderInput) {
+        senderInput.style.borderColor = "";
+      }
+
+      const current = state.milestones.find(
+        (m) => String(m.id) === String(state.selectedMilestoneId)
+      );
+
+      const subjectEl = document.getElementById("emailSubject");
+      const bodyEl = document.getElementById("emailBody");
+      const cleanBody = bodyEl ? bodyEl.value.trim() : "";
+      const withoutGreetingAndSignOff = cleanBody
+        .replace(/^(?:Dear|Respected)\s+[^\r\n]+(?:\r?\n)+/i, "")
+        .replace(/(?:\r?\n)*Warm regards[\s\S]*$/i, "")
+        .trim();
+
+      if (!cleanBody || !withoutGreetingAndSignOff) {
+        showToast("Missing body: please write a message body before approving & scheduling.", 5000);
+        if (bodyEl) {
+          bodyEl.style.borderColor = "#8A1538";
+          bodyEl.focus();
+        }
+        return;
+      }
+      if (bodyEl) {
+        bodyEl.style.borderColor = "";
+      }
+      if (!current) {
+        const recipientInput = document.getElementById("recipientEmail");
+        const scheduleInput =
+          document.getElementById("scheduleDateTime") ||
+          document.querySelector('#screen-approval input[type="datetime-local"]');
+        const recipientEmail = recipientInput ? recipientInput.value.trim() : "";
+
+        const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+        if (!recipientEmail || !emailRegex.test(recipientEmail)) {
+          showToast("Please enter a valid Receiver's Email ID before approving & scheduling.", 5000);
+          if (recipientInput) {
+            recipientInput.style.borderColor = "#8A1538";
+            recipientInput.focus();
+          }
+          return;
+        }
+        if (recipientInput) recipientInput.style.borderColor = "";
+
+        state.customScheduled = state.customScheduled || [];
+        state.customScheduled.unshift({
+          id: `custom-${Date.now()}`,
+          recipientEmail,
+          subject: (subjectEl && subjectEl.value.trim()) || `Greetings — ${reviewerName}, Amrita Vishwa Vidyapeetham`,
+          body: cleanBody,
+          scheduledFor: (scheduleInput && scheduleInput.value) || "Scheduled",
+          status: "Approved & Scheduled"
+        });
+
+        try {
+          if (typeof addAuditEntry === "function") {
+            addAuditEntry(recipientEmail, "Custom Email", "Approved & Scheduled", reviewerName);
+          }
+          if (typeof triggerCelebration === "function") {
+            triggerCelebration("Joining Anniversary");
+          }
+          if (typeof renderAll === "function") {
+            renderAll();
+          }
+          if (typeof showToast === "function") {
+            showToast(`Approved & scheduled email for ${recipientEmail}`);
+          }
+        } finally {
+          if (typeof setActiveScreen === "function") {
+            setActiveScreen("scheduled");
+          }
+        }
+        return;
+      }
+
+      delete current._validationError;
+      current.subject = (subjectEl && subjectEl.value.trim()) || current.subject;
+      current.body = cleanBody;
+      current.draftBody = cleanBody;
+      current.status = "Approved & Scheduled";
+
+      addAuditEntry(current.staffName, current.occasion, "Approved & Scheduled", reviewerName);
+      triggerCelebration(current.occasion);
+      renderAll();
+      showToast(`Approved & scheduled email for ${current.staffName}`);
+      setActiveScreen("milestones");
+      state.selectedMilestoneId = null;
+    });
+  }
+
+  const regenerateDraftBtn = document.getElementById("regenerateDraftBtn");
+  if (regenerateDraftBtn) {
+    regenerateDraftBtn.addEventListener("click", () => {
+      const current = state.milestones.find(
+        (m) => String(m.id) === String(state.selectedMilestoneId)
+      );
+      if (!current) return;
+
+      const tpl = state.templates ? state.templates[current.occasion] : null;
+      const tplBody =
+        current.template_body ||
+        (typeof tpl === "string" ? tpl : tpl && tpl.body) ||
+        current.body;
+      const regenerated = replaceTemplatePlaceholders(tplBody, current);
+
+      current.body = regenerated;
+      current.draftBody = regenerated;
+      populateDraftForMilestone(current);
+      renderAiDiffPanel(current);
+      showToast(`Regenerated draft for ${current.staffName} from template.`);
+    });
+  }
+
+  const rejectBtn = document.getElementById("rejectBtn") || document.getElementById("deleteDraftBtn");
+  if (rejectBtn) {
+    rejectBtn.addEventListener("click", () => {
+      const current = state.milestones.find(
+        (m) => String(m.id) === String(state.selectedMilestoneId)
+      );
+      if (!current) return;
+
+      const reasonInput = document.getElementById("rejectReasonInput");
+      const reason = reasonInput ? reasonInput.value.trim() : "";
+      if (!reason) {
+        showToast("Please enter a rejection reason before rejecting this draft.", 4500);
+        if (reasonInput) {
+          reasonInput.style.borderColor = "#8A1538";
+          reasonInput.focus();
+        }
+        return;
+      }
+      if (reasonInput) reasonInput.style.borderColor = "";
+
+      const senderEl = document.getElementById("senderName");
+      const reviewerName = (senderEl && senderEl.value.trim()) || state.currentUserRole;
+
+      current.status = "Rejected";
+      current.rejectionReason = reason;
+      addAuditEntry(current.staffName, current.occasion, `Rejected (${reason})`, reviewerName);
+      showToast(`Rejected draft for ${current.staffName}`);
+      state.selectedMilestoneId = null;
+      setActiveScreen("milestones");
+      renderAll();
+    });
+  }
+
+  const proceedToDraftBtn = document.getElementById("proceedToDraftBtn");
+  if (proceedToDraftBtn) {
+    proceedToDraftBtn.addEventListener("click", () => {
+      const activeOccSelect =
+        document.getElementById("templateOccasionSelect") ||
+        document.getElementById("templateOccasion") ||
+        document.querySelector("#screen-templates select");
+      const selectedOcc = activeOccSelect ? activeOccSelect.value : "Birthday";
+      const savedTemplateObj = state.templates && state.templates[selectedOcc];
+
+      state.activeTemplateOccasion = selectedOcc;
+
+      const matchingMilestone = state.selectedMilestoneId
+        ? state.milestones.find((m) => String(m.id) === String(state.selectedMilestoneId))
+        : null;
+      if (matchingMilestone) {
+        state.selectedMilestoneId = matchingMilestone.id;
+        state.fromMilestoneReview = true;
+      } else {
+        state.selectedMilestoneId = null;
+        state.fromMilestoneReview = false;
+        state.syncedTemplateBody = "";
+        state.syncedSubject = "";
+      }
+      const currentEditor =
+        document.getElementById("templateEditor") ||
+        document.getElementById("templateBody") ||
+        document.querySelector("#screen-templates textarea");
+      const latestBody =
+        (currentEditor && currentEditor.value) ||
+        (savedTemplateObj && savedTemplateObj.body) ||
+        state.syncedTemplateBody ||
+        "";
+
+      state.syncedTemplateBody = latestBody;
+      state.loadSyncedTemplateInDraft = true;
+      setActiveScreen("approval");
+      renderApprovalScreen();
+      const draftArea =
+        document.getElementById("emailBody") ||
+        document.getElementById("messageDraft") ||
+        document.querySelector("#screen-approval textarea");
+      if (draftArea && state.syncedTemplateBody) {
+        draftArea.value = state.syncedTemplateBody;
+      }
+      const syncedSubj =
+        (savedTemplateObj && savedTemplateObj.subject) ||
+        (initialTemplates[selectedOcc] && initialTemplates[selectedOcc].subject) ||
+        `Warm ${selectedOcc} Greetings — Amrita Vishwa Vidyapeetham`;
+
+      state.syncedSubject = syncedSubj;
+
+      const subjInput = document.getElementById("emailSubject");
+      if (subjInput) {
+        subjInput.value = syncedSubj;
+      }
+      const activeMilestone = state.milestones.find(
+        (m) => String(m.id) === String(state.selectedMilestoneId)
+      );
+      const scheduleInput =
+        document.getElementById("scheduleDateTime") ||
+        document.getElementById("scheduledDate") ||
+        document.querySelector('#screen-approval input[type="datetime-local"]');
+
+      if (scheduleInput && activeMilestone && activeMilestone.date) {
+        const rawDate = String(activeMilestone.date).trim();
+        scheduleInput.value = rawDate.includes("T")
+          ? rawDate.slice(0, 16)
+          : `${rawDate}T09:00`;
+      }
+    });
+  }
+
+  const saveTemplateBtn =
+    document.getElementById("saveTemplateBtn") ||
+    document.querySelector("#screen-templates .btn-primary");
+  if (saveTemplateBtn) {
+    saveTemplateBtn.addEventListener("click", () => {
+      if (state.currentUserRole !== "Admin") {
+        showToast("Only Admin can save template rules.", 4000);
+        return;
+      }
+
+      const occSelect =
+        document.getElementById("templateOccasionSelect") ||
+        document.getElementById("templateOccasion") ||
+        document.querySelector("#screen-templates select");
+      const occ = occSelect ? occSelect.value : "Birthday";
+      const bodyEl =
+        document.getElementById("templateEditor") ||
+        document.getElementById("templateBody") ||
+        document.querySelector("#screen-templates textarea");
+      const approvalEl =
+        document.getElementById("requireApproval") ||
+        document.querySelector('#screen-templates input[type="checkbox"]');
+      const feedbackEl = document.getElementById("templateFeedback");
+
+      const rawBody = bodyEl ? bodyEl.value.trim() : "";
+      if (!rawBody) {
+        showToast("Please enter template text before saving.");
+        return;
+      }
+
+      state.templates[occ] = {
+        body: rawBody,
+        requiresApproval: approvalEl ? approvalEl.checked : false
+      };
+
+      updateStationeryPreview(occ, rawBody);
+      state.milestones.forEach((m) => {
+        if (String(m.occasion).toLowerCase() === String(occ).toLowerCase()) {
+          const fullName = (m.staffName || "").trim();
+          const renderedBody = rawBody
+            .replace(/\{\{name\}\}/gi, fullName)
+            .replace(/\{\{department\}\}/gi, m.department || "")
+            .replace(/^(Dear|Respected)\s+[^\n]+,/im, `$1 ${fullName},`);
+
+          m._templateUpdated = true;
+          m.template_body = rawBody;
+          m.subject = "";
+          m.body = renderedBody;
+          m.draftBody = renderedBody;
+          m.status = "Pending Review";
+        }
+      });
+
+      if (feedbackEl) {
+        feedbackEl.textContent = `Saved template for ${occ}.`;
+      }
+
+      renderApprovalScreen();
+      showToast(`Saved "${occ}" template rule.`);
+    });
+  }
+
+  const occSelect =
+    document.getElementById("templateOccasionSelect") ||
+    document.getElementById("templateOccasion");
+  const templateBodyEl =
+    document.getElementById("templateEditor") ||
+    document.getElementById("templateBody");
+
+  if (occSelect) {
+    occSelect.addEventListener("change", () => {
+      loadTemplateForOccasion(occSelect.value);
+      const activeMilestone = state.fromMilestoneReview
+        ? state.milestones.find(
+            (m) => String(m.id) === String(state.selectedMilestoneId)
+          )
+        : null;
+      if (activeMilestone && activeMilestone.staffName) {
+        const recipientName = String(activeMilestone.staffName).trim();
+        const editorEl =
+          document.getElementById("templateEditor") ||
+          document.getElementById("templateBody") ||
+          document.querySelector("#screen-templates textarea");
+        if (editorEl && recipientName) {
+          editorEl.value = editorEl.value
+            .replace(/\{\{\s*name\s*\}\}/gi, recipientName)
+            .replace(/\[Recipient Name\]/gi, recipientName);
+          editorEl.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+      }
+    });
+  }
+
+  if (templateBodyEl) {
+    templateBodyEl.addEventListener("input", () => {
+      const currentOcc = occSelect ? occSelect.value : "Birthday";
+      updateStationeryPreview(currentOcc, templateBodyEl.value);
+    });
+  }
+
+  document.addEventListener("input", (e) => {
+    if (e.target && e.target.id === "senderName") {
+      syncSenderEverywhere();
     }
   });
 
-  $("dispatchBtn").addEventListener("click", async () => {
-    try {
-      const r = await api("/jobs/dispatch", { method: "POST" });
-      showToast(r.sent ? `${r.sent} email(s) sent.` : "Nothing is due to send yet.");
-      await loadAll();
-    } catch (err) {
-      showToast(`Send failed: ${err.message}`, 6000);
-    }
-  });
+  const scheduledList = document.getElementById("scheduledList");
+  if (scheduledList) {
+    scheduledList.addEventListener("click", (e) => {
+      const previewBtn = e.target.closest(".preview-scheduled-btn");
+      if (!previewBtn) return;
+
+      const card = previewBtn.closest(".milestone-card");
+      const previewBox = card ? card.querySelector(".scheduled-preview-box") : null;
+      if (!previewBox) return;
+
+      const isHidden = previewBox.style.display === "none";
+      previewBox.style.display = isHidden ? "block" : "none";
+      previewBtn.textContent = isHidden ? "Hide Preview" : "Preview Sent Email";
+    });
+  }
 }
 
 function initApp() {
-  try { $("senderName").value = localStorage.getItem("senderName") || ""; } catch (_) { /* storage off */ }
   placeSecondaryScreensInMain();
+  const occasionEl =
+    document.getElementById("templateOccasion") ||
+    document.getElementById("templateOccasionSelect");
+  const initialOccasion = occasionEl ? occasionEl.value : "Birthday";
+  loadTemplateForOccasion(initialOccasion);
   bindEvents();
-  setActiveScreen("milestones");
-  loadAll();
+  renderAll();
+
+  window.__allowDraftSync = false;
+  const bodyEl =
+    document.getElementById("emailBody") || document.getElementById("messageDraft");
+  if (bodyEl) bodyEl.value = "";
 }
 
 if (document.readyState === "loading") {
