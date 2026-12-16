@@ -6,9 +6,9 @@ from sqlalchemy.orm import sessionmaker
 
 from app import graph, services
 from app.db import Base, make_engine
-from app.milestones import occasions_for
+from app.milestones import occasions_for, service_duration_text, years_of_service
 from app.models import Draft, Staff
-from app.personalize import guard
+from app.personalize import TemplateError, guard
 from app.seed import seed_defaults
 
 
@@ -425,3 +425,50 @@ def test_dashboard_endpoints(monkeypatch, tmp_path):
     finally:
         main.app.dependency_overrides.clear()
         engine.dispose()
+
+
+# ---- WP1: correctness ----
+@pytest.mark.parametrize("joining, on, years, text", [
+    (date(2001, 8, 15), date(2026, 1, 10), 24, "24 years and 4 months"),
+    (date(2001, 8, 15), date(2026, 8, 14), 24, "24 years and 11 months"),
+    (date(2001, 8, 15), date(2026, 8, 15), 25, "25 years"),
+    (date(2000, 2, 29), date(2027, 2, 28), 27, "27 years"),
+    (date(2000, 2, 29), date(2028, 2, 28), 27, "27 years and 11 months"),
+    (date(2026, 1, 5), date(2026, 12, 20), 0, "11 months"),
+    (date(2026, 1, 5), date(2026, 1, 20), 0, "less than a month"),
+])
+def test_service_counts_only_completed_time(joining, on, years, text):
+    assert years_of_service(joining, on) == years
+    assert service_duration_text(joining, on) == text
+
+
+def test_leap_day_joiner_gets_anniversary_on_feb_28():
+    occ = occasions_for(person(date(2000, 2, 29)), date(2027, 2, 28), 0)
+    assert [(o.kind, o.years) for o in occ] == [("joining_anniversary", 27)]
+
+
+def test_retirement_draft_never_rounds_up(db):
+    add_staff(db, joining_date=date(2001, 8, 15), retirement_date=date(2026, 1, 10))
+    services.scan_and_draft(db, date(2026, 1, 1))
+    body = db.query(Draft).filter_by(occasion="retirement").one().body
+    assert "24 years and 4 months" in body and "25" not in body
+
+
+@pytest.mark.parametrize("subject, body", [
+    ("Hi", "Dear $name"), ("Hi {{name}}", "Text"), ("Hi", "   "), ("  ", "Text"), ("x" * 201, "Text"),
+])
+def test_bad_text_cannot_be_edited_approved_or_sent(db, subject, body):
+    add_staff(db, joining_date=date(2001, 6, 1))
+    services.scan_and_draft(db, date(2026, 5, 30))
+    d = db.query(Draft).one()
+    with pytest.raises(TemplateError):
+        services.edit(db, d.id, "hr", subject, body)
+    d.subject, d.body = subject, body  # as if saved before the check existed
+    db.commit()
+    with pytest.raises(TemplateError):
+        services.approve(db, d.id, "hr")
+    assert d.status == "pending"
+    d.status, d.scheduled_for = "scheduled", datetime(2026, 6, 1, 9)
+    db.commit()
+    assert services.dispatch_due(db, datetime(2026, 6, 2)) == 0
+    assert d.status == "failed" and graph.MOCK_OUTBOX == []

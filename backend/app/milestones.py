@@ -1,4 +1,5 @@
 """Pure milestone detection. No DB, no clock: caller passes `today`."""
+from calendar import monthrange
 from dataclasses import dataclass
 from datetime import date, timedelta
 
@@ -21,13 +22,24 @@ def safe_date(year: int, month: int, day: int) -> date:
         return date(year, 2, 28)
 
 
+def service_length(joining: date, on: date) -> tuple[int, int]:
+    """Completed (years, months) of service on a date. Never rounds up."""
+    months = (on.year - joining.year) * 12 + on.month - joining.month
+    # a joining day the month doesn't have (e.g. 29 Feb) completes on its last day
+    if on.day < min(joining.day, monthrange(on.year, on.month)[1]):
+        months -= 1
+    return divmod(max(months, 0), 12)
+
+
 def years_of_service(joining: date, on: date) -> int:
-    return on.year - joining.year
+    return service_length(joining, on)[0]
 
 
 def service_duration_text(joining: date, on: date) -> str:
-    years = years_of_service(joining, on)
-    return f"{years} year" + ("" if years == 1 else "s")
+    """'25 years', '24 years and 4 months', '11 months'."""
+    parts = [f"{n} {unit}" + ("" if n == 1 else "s")
+             for n, unit in zip(service_length(joining, on), ("year", "month")) if n]
+    return " and ".join(parts) or "less than a month"
 
 
 def occasions_for(staff, today: date, days_ahead: int) -> list[Occasion]:
