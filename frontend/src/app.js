@@ -15,8 +15,10 @@ const OCCASION_LABELS = {
 const STATUS_LABELS = {
   pending: "Pending Review",
   scheduled: "Approved & Scheduled",
+  sending: "Sending",
   sent: "Sent",
   failed: "Failed",
+  needs_check: "Needs Checking",
   rejected: "Rejected",
   cancelled: "Cancelled"
 };
@@ -32,6 +34,9 @@ const AUDIT_LABELS = {
   cancelled: "Cancelled",
   sent: "Sent",
   failed: "Send Failed",
+  claimed: "Send Started",
+  needs_check: "Send Interrupted",
+  retried: "Retry Requested",
   generation_failed: "Template Error",
   template_updated: "Template Updated",
   rule_updated: "Rule Updated"
@@ -464,7 +469,7 @@ function draftCard(d, extra = "") {
 
 function renderScheduled() {
   const container = $("scheduledList");
-  const items = state.drafts.filter((d) => ["scheduled", "sent", "failed"].includes(d.status));
+  const items = state.drafts.filter((d) => ["scheduled", "sending", "sent", "failed", "needs_check"].includes(d.status));
   if (items.length === 0) {
     container.innerHTML = `<div class="card"><p>No approved &amp; scheduled emails yet.</p></div>`;
     return;
@@ -473,11 +478,12 @@ function renderScheduled() {
     .map((d) => draftCard(d, `
       <button type="button" class="btn btn-secondary preview-scheduled-btn">Preview Email</button>
       ${d.status === "scheduled" && can("review") ? `<button type="button" class="btn btn-secondary cancel-scheduled-btn" data-id="${d.id}" style="margin-left: 8px;">Cancel</button>` : ""}
+      ${d.status === "failed" && can("jobs") ? `<button type="button" class="btn btn-secondary retry-failed-btn" data-id="${escapeHtml(d.id)}" style="margin-left: 8px;">Retry</button>` : ""}
+      ${d.error ? `<p style="margin: 8px 0 0; color: #8A1538;">${escapeHtml(d.error)}</p>` : ""}
       <div class="scheduled-preview-box" style="display: none; margin-top: 12px; padding: 12px; border-radius: 8px; background: var(--surface-alt, #f9f6f7); border: 1px solid rgba(138, 21, 56, 0.18); font-size: 0.86rem;">
         <p style="margin: 0 0 6px;"><strong>To:</strong> ${escapeHtml(d.to)}</p>
         <p style="margin: 0 0 6px;"><strong>Subject:</strong> ${escapeHtml(d.subject)}</p>
         <p style="margin: 0 0 8px;"><strong>${d.status === "sent" ? "Sent" : "Scheduled For"}:</strong> ${escapeHtml(formatWhen(d.scheduled_for))}</p>
-        ${d.error ? `<p style="margin: 0 0 8px; color: #8A1538;"><strong>Error:</strong> ${escapeHtml(d.error)}</p>` : ""}
         <pre style="white-space: pre-wrap; word-break: break-word; margin: 0; font-family: inherit;">${escapeHtml(d.body)}</pre>
       </div>`))
     .join("");
@@ -847,6 +853,17 @@ function bindEvents() {
       const hidden = box.style.display === "none";
       box.style.display = hidden ? "block" : "none";
       previewBtn.textContent = hidden ? "Hide Preview" : "Preview Email";
+      return;
+    }
+    const retryBtn = e.target.closest(".retry-failed-btn");
+    if (retryBtn && confirm("Retry this email? Read the error first: it goes out on the next Send Due Emails.")) {
+      try {
+        await api(`/drafts/${retryBtn.dataset.id}/retry`, { method: "POST" });
+        showToast("Queued again. Click Send Due Emails to send it.");
+        await loadAll();
+      } catch (err) {
+        showToast(`Not retried: ${err.message}`, 6000);
+      }
       return;
     }
     const cancelBtn = e.target.closest(".cancel-scheduled-btn");

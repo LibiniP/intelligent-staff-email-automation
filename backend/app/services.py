@@ -1,7 +1,10 @@
 """Pipeline: scan -> draft -> approve -> schedule -> send. Every step is audited."""
-from datetime import date, datetime, time
+import os
+import socket
+import uuid
+from datetime import date, datetime, time, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -162,7 +165,7 @@ def edit(db: Session, draft_id: int, actor: str, subject: str, body: str) -> Dra
 
 
 def cancel(db: Session, draft_id: int, actor: str) -> Draft:
-    draft = db.get(Draft, draft_id)
+    draft = _lock(db, draft_id)
     if not draft or draft.status not in ("pending", "approved", "scheduled"):
         raise ValueError("draft cannot be cancelled")
     draft.status = "cancelled"
@@ -171,36 +174,93 @@ def cancel(db: Session, draft_id: int, actor: str) -> Draft:
     return draft
 
 
+def _lock(db: Session, draft_id: int) -> Draft | None:
+    """Fresh row, locked until commit (Postgres), so a change can't race a dispatcher."""
+    return db.get(Draft, draft_id, with_for_update=True, populate_existing=True)
+
+
 def _get_pending(db: Session, draft_id: int) -> Draft:
-    draft = db.get(Draft, draft_id)
+    draft = _lock(db, draft_id)
     if not draft or draft.status != "pending":
         raise ValueError("draft not pending")
     return draft
 
 
+def retry(db: Session, draft_id: int, actor: str) -> Draft:
+    """Put a failed email back in the queue. Only a person does this, never the system."""
+    draft = _lock(db, draft_id)
+    if not draft or draft.status != "failed":
+        raise ValueError("only a failed email can be retried")
+    draft.status, draft.error = "scheduled", None
+    draft.claimed_at = draft.claimed_by = None
+    audit(db, draft.id, actor, "retried")
+    db.commit()
+    return draft
+
+
+STALE_AFTER = timedelta(minutes=15)
+INTERRUPTED = "Sending was interrupted. The email may already be delivered: check the sender's Sent Items."
+
+
+def recover_stale(db: Session) -> None:
+    """A row stuck in `sending` may or may not have gone out, so flag it and never resend."""
+    stale = (Draft.status == "sending", Draft.claimed_at < local_now() - STALE_AFTER)
+    for draft_id in db.scalars(select(Draft.id).where(*stale)).all():
+        moved = db.execute(update(Draft).where(Draft.id == draft_id, *stale)
+                           .values(status="needs_check", error=INTERRUPTED))
+        if moved.rowcount == 1:
+            audit(db, draft_id, "system", "needs_check", "stuck in sending")
+        db.commit()
+
+
+def _claim_next(db: Session, now: datetime, me: str) -> Draft | None:
+    """Atomically move one due row to `sending`. Returns None when nothing is left."""
+    due = (Draft.status == "scheduled", Draft.scheduled_for <= now)
+    while True:
+        # Postgres skips rows another process holds; SQLite ignores the lock clause
+        draft_id = db.scalar(select(Draft.id).where(*due).order_by(Draft.id).limit(1)
+                             .with_for_update(skip_locked=True))
+        if draft_id is None:
+            db.commit()
+            return None
+        claimed = db.execute(update(Draft).where(Draft.id == draft_id, *due)
+                             .values(status="sending", claimed_at=local_now(), claimed_by=me))
+        if claimed.rowcount == 1:
+            audit(db, draft_id, "system", "claimed", me)
+            db.commit()
+            return db.get(Draft, draft_id, populate_existing=True)
+        db.rollback()  # someone else got it first
+
+
+def _finish(db: Session, draft_id: int, me: str, status: str, detail: str | None = None, **values) -> None:
+    """Record the outcome and its audit entry together, only for a row we still own."""
+    done = db.execute(update(Draft).where(
+        Draft.id == draft_id, Draft.claimed_by == me, Draft.status.in_(("sending", "needs_check"))
+    ).values(status=status, **values))
+    if done.rowcount == 1:
+        audit(db, draft_id, "system", status, detail)
+    db.commit()
+
+
 def dispatch_due(db: Session, now: datetime | None = None) -> int:
-    """Send every scheduled draft whose time has come. Returns how many were sent."""
+    """Send every scheduled draft whose time has come, at most once. Returns how many were sent."""
     now = now or local_now()
+    me = f"{socket.gethostname()[:40]}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
+    recover_stale(db)
     sent = 0
-    due = db.scalars(select(Draft).where(Draft.status == "scheduled", Draft.scheduled_for <= now)).all()
-    for draft in due:
-        staff = db.get(Staff, draft.staff_id)
-        rule = db.scalar(select(Rule).where(Rule.occasion == draft.occasion))
-        cc = [c.strip() for c in rule.cc.split(",")] if rule and rule.cc else None
-        if staff.opted_out or not staff.active:
-            draft.status = "cancelled"
-            audit(db, draft.id, "system", "cancelled", "recipient opted out or inactive")
-            continue
+    while draft := _claim_next(db, now, me):
         try:
+            staff = db.get(Staff, draft.staff_id, populate_existing=True)
+            if staff.opted_out or not staff.active:
+                _finish(db, draft.id, me, "cancelled", "recipient opted out or inactive")
+                continue
+            rule = db.scalar(select(Rule).where(Rule.occasion == draft.occasion))
+            cc = [c.strip() for c in rule.cc.split(",")] if rule and rule.cc else None
             validate_message(draft.subject, draft.body)  # catches drafts saved before this check
             graph.send_mail(staff.email, draft.subject, draft.body, cc)
-            draft.status, draft.sent_at = "sent", now
-            audit(db, draft.id, "system", "sent")
-            sent += 1
         except Exception as exc:
-            draft.status, draft.error = "failed", str(exc)[:500]
-            audit(db, draft.id, "system", "failed", str(exc)[:200])
-        # commit each one: a crash later in the loop must not cause a resend of mail already gone
-        db.commit()
-    db.commit()
+            _finish(db, draft.id, me, "failed", str(exc)[:200], error=str(exc)[:500])
+        else:
+            _finish(db, draft.id, me, "sent", sent_at=now, error=None)
+            sent += 1
     return sent
