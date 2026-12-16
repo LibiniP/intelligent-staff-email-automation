@@ -39,6 +39,23 @@ class TemplateError(ValueError):
     pass
 
 
+MAX_SUBJECT = 200
+LEFTOVER = re.compile(r"\$\{?[A-Za-z_]\w*\}?|\{\{.*?\}\}")
+
+
+def validate_message(subject: str, body: str) -> None:
+    """The one check every email passes on create, edit, approve and send."""
+    if not subject.strip():
+        raise TemplateError("subject is empty")
+    if not body.strip():
+        raise TemplateError("body is empty")
+    if len(subject) > MAX_SUBJECT:
+        raise TemplateError(f"subject is longer than {MAX_SUBJECT} characters")
+    left = sorted(set(LEFTOVER.findall(subject + "\n" + body)))
+    if left:
+        raise TemplateError(f"unfilled placeholder(s): {', '.join(left)}")
+
+
 def check_template(subject: str, body: str) -> list[str]:
     """Placeholders that no context can ever fill (typos, invented fields)."""
     used = set(PLACEHOLDER.findall(subject + "\n" + body))
@@ -92,9 +109,7 @@ def draft_email(template, staff, occ: Occasion) -> tuple[str, str, str]:
     """Return (subject, body, generated_by). Falls back to the template on guard failure."""
     ctx = build_context(staff, occ)
     subject, body = render(template, ctx)
-    left = PLACEHOLDER.findall(subject + "\n" + body)
-    if left:
-        raise TemplateError(f"unfilled placeholder(s): {', '.join(sorted(set(left)))}")
+    validate_message(subject, body)
     polished = _llm_polish(subject, body, ctx, occ.kind)
     if polished and not guard(polished, ctx):
         return subject, polished, "llm"

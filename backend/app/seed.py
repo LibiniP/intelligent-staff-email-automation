@@ -30,7 +30,7 @@ TEMPLATES = {
     ),
     "retirement": (
         "With gratitude, $name",
-        "Dear $name,\n\nAs you retire after $years years of service, we thank you for your "
+        "Dear $name,\n\nAs you retire after $duration of service, we thank you for your "
         "contributions as $designation in $department. We wish you the very best ahead.\n\n"
         "With respect and gratitude,\nAmrita Administration",
     ),

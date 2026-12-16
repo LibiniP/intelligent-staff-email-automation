@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from . import config, graph
 from .milestones import Occasion, occasions_for, years_of_service
 from .models import AuditLog, Draft, Rule, Staff, Template, local_now
-from .personalize import TemplateError, draft_email
+from .personalize import TemplateError, draft_email, validate_message
 
 
 def today() -> date:
@@ -74,6 +74,7 @@ def approve(db: Session, draft_id: int, actor: str, send_at: datetime | None = N
     draft = _get_pending(db, draft_id)
     if send_at is not None and send_at < local_now().replace(second=0, microsecond=0):
         raise ValueError("send time is in the past")
+    validate_message(draft.subject, draft.body)
     rule = db.scalar(select(Rule).where(Rule.occasion == draft.occasion))
     audit(db, draft.id, actor, "approved")
     schedule(db, draft, rule or Rule(occasion=draft.occasion, send_hour=9), actor)
@@ -112,6 +113,7 @@ def reject(db: Session, draft_id: int, actor: str, reason: str = "") -> Draft:
 
 def edit(db: Session, draft_id: int, actor: str, subject: str, body: str) -> Draft:
     draft = _get_pending(db, draft_id)
+    validate_message(subject, body)
     draft.subject, draft.body = subject, body
     audit(db, draft.id, actor, "edited")
     db.commit()
@@ -149,6 +151,7 @@ def dispatch_due(db: Session, now: datetime | None = None) -> int:
             audit(db, draft.id, "system", "cancelled", "recipient opted out or inactive")
             continue
         try:
+            validate_message(draft.subject, draft.body)  # catches drafts saved before this check
             graph.send_mail(staff.email, draft.subject, draft.body, cc)
             draft.status, draft.sent_at = "sent", now
             audit(db, draft.id, "system", "sent")

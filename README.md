@@ -92,7 +92,7 @@ Mock data only (the fictional staff in `staff_dataset.xlsx`).
 | Staff data | Imports Excel or CSV. Re-importing updates people and never duplicates them; a failed import rolls back. |
 | Who gets email | Active and on-leave staff only. Retired, resigned and opted-out staff are skipped, checked at scan time and again at send time. |
 | Detection | Birthdays, joining anniversaries, service milestones (5, 10, 15, 20, 30, 35, 40 years), Silver Jubilee (25) and retirement. No birthday or anniversary mail after a retirement date. |
-| Drafting | Templates are filled from verified fields only. Unknown placeholders are rejected. Optional AI polish is discarded if it adds a number or drops the name. |
+| Drafting | Templates are filled from verified fields only. Years of service count completed time only (retirement says, for example, "24 years and 4 months"). Unknown placeholders are rejected. The server refuses an empty subject or body, a leftover placeholder or a subject over 200 characters on create, edit, approve and send. Optional AI polish is discarded if it adds a number or drops the name. |
 | Approval | Retirement, promotion and Silver Jubilee always need a human. Birthdays can auto-schedule. |
 | Sending | Approved drafts go out at the set hour (India time) through Microsoft Graph. Status is saved after each email so a crash cannot cause a resend. |
 | Safety | One email per person per occasion per year (database rule), masked addresses in the API, and an audit log entry for every action. |
