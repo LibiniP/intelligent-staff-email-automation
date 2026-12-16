@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -114,7 +114,7 @@ def test_reject_and_cancel(db):
     add_staff(db, joining_date=date(2001, 6, 1))
     services.scan_and_draft(db, date(2026, 5, 30))
     d = db.query(Draft).one()
-    services.reject(db, d.id, "hr")
+    services.reject(db, d.id, "hr", "duplicate request")
     with pytest.raises(ValueError):
         services.approve(db, d.id, "hr")
 
@@ -472,3 +472,102 @@ def test_bad_text_cannot_be_edited_approved_or_sent(db, subject, body):
     db.commit()
     assert services.dispatch_due(db, datetime(2026, 6, 2)) == 0
     assert d.status == "failed" and graph.MOCK_OUTBOX == []
+
+
+# ---- WP5: review screen (bulk actions, reject reasons, AI drafts) ----
+def _many_birthdays(db, n, today=date(2026, 5, 30)):
+    from app.models import Rule
+
+    db.query(Rule).filter_by(occasion="birthday").one().requires_approval = True
+    bday = today + timedelta(days=1)
+    for i in range(n):
+        db.add(Staff(employee_id=f"B{i}", name=f"Person {i}", email=f"p{i}@example.test", department="Physics",
+                     designation="Lecturer", joining_date=date(2020, 1, 1),
+                     birth_date=date(1992, bday.month, bday.day)))  # 1992 is a leap year, so 29 Feb works
+    db.commit()
+    services.scan_and_draft(db, today)
+    return [d.id for d in db.query(Draft).order_by(Draft.id)]
+
+
+def test_bulk_approve_fifty_with_one_shared_batch(db):
+    from app.models import AuditLog
+
+    ids = _many_birthdays(db, 50)
+    r = services.bulk_approve(db, ids, "hr")
+    assert all(x["ok"] for x in r["results"]) and len(r["results"]) == 50
+    assert db.query(Draft).filter_by(status="scheduled").count() == 50
+    approved = db.query(AuditLog).filter_by(action="approved").all()
+    assert len(approved) == 50 and {a.detail for a in approved} == {f"batch {r['batch']}"}
+
+
+def test_bulk_approve_one_bad_draft_does_not_block_the_rest(db):
+    ids = _many_birthdays(db, 50)
+    bad = db.get(Draft, ids[7])
+    bad.body = "Dear $name, happy birthday"  # as if saved before validation existed
+    db.commit()
+    r = services.bulk_approve(db, ids, "hr")
+    failed = [x for x in r["results"] if not x["ok"]]
+    assert len(failed) == 1 and failed[0]["id"] == ids[7] and "placeholder" in failed[0]["error"]
+    assert db.query(Draft).filter_by(status="scheduled").count() == 49
+    assert db.get(Draft, ids[7]).status == "pending"
+
+
+def test_reject_needs_a_reason_and_keeps_it(db):
+    ids = _many_birthdays(db, 3)
+    with pytest.raises(ValueError, match="reason"):
+        services.reject(db, ids[0], "hr", "   ")
+    with pytest.raises(ValueError, match="reason"):
+        services.bulk_reject(db, ids, "hr", "")
+    services.reject(db, ids[0], "hr", "wrong department")
+    r = services.bulk_reject(db, ids, "hr", "duplicate")
+    assert [x["ok"] for x in r["results"]] == [False, True, True]  # the first was already rejected
+    assert db.get(Draft, ids[0]).rejection_reason == "wrong department"
+    assert db.get(Draft, ids[1]).rejection_reason == "duplicate"
+
+
+def test_ai_drafts_keep_template_text_and_need_confirmation_in_bulk(db, monkeypatch):
+    from app import personalize
+
+    monkeypatch.setattr(personalize, "_llm_polish",
+                        lambda subject, body, ctx, occ: body.replace("Wishing you", "We wish you"))
+    ids = _many_birthdays(db, 2)
+    d = db.get(Draft, ids[0])
+    assert d.generated_by == "llm" and d.template_text.startswith("Dear Person 0")
+    assert "Wishing you" in d.template_text and "We wish you" in d.body
+    r = services.bulk_approve(db, ids, "hr")
+    assert not any(x["ok"] for x in r["results"]) and "AI-assisted" in r["results"][0]["error"]
+    r = services.bulk_approve(db, ids, "hr", confirm_ai=True)
+    assert all(x["ok"] for x in r["results"])
+
+
+def test_bulk_api_roles_and_validation(monkeypatch, tmp_path):
+    from fastapi.testclient import TestClient
+    from app import db as dbmod, main
+
+    engine = make_engine(f"sqlite:///{tmp_path}/bulk.db")
+    monkeypatch.setattr(main, "engine", engine)
+    S = sessionmaker(bind=engine, expire_on_commit=False)
+    monkeypatch.setattr(main, "SessionLocal", S)
+
+    def get_db():
+        with S() as s:
+            yield s
+    main.app.dependency_overrides[dbmod.get_db] = get_db
+    try:
+        with TestClient(main.app) as c:
+            with S() as s:
+                ids = _many_birthdays(s, 3, today=services.today())
+            hr = {"X-User": "Reviewer", "X-Role": "reviewer"}
+            coord = {"X-User": "Coord", "X-Role": "coordinator"}
+            assert c.post("/api/drafts/bulk-approve", json={"ids": ids}, headers=coord).status_code == 403
+            assert c.post(f"/api/drafts/{ids[0]}/reject", json={"reason": ""}, headers=hr).status_code == 422
+            assert c.post(f"/api/drafts/{ids[0]}/reject", headers=hr).status_code == 422
+            assert c.post("/api/drafts/bulk-reject", json={"ids": ids[:1], "reason": "test"}, headers=hr).json()["results"][0]["ok"]
+            r = c.post("/api/drafts/bulk-approve", json={"ids": ids}, headers=hr).json()
+            assert [x["ok"] for x in r["results"]] == [False, True, True]
+            d = c.get("/api/drafts", headers=hr).json()
+            assert {x["status"] for x in d} == {"rejected", "scheduled"}
+            assert next(x for x in d if x["status"] == "rejected")["rejection_reason"] == "test"
+    finally:
+        main.app.dependency_overrides.clear()
+        engine.dispose()

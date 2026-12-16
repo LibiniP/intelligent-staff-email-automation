@@ -13,12 +13,12 @@
             <div class="brand-title">Amrita Staff Comm</div>
             <div class="brand-subtitle">Email Personalization &amp; Automation</div>
             <div class="role-switcher-box">
-                <label for="roleSwitcher">Active Role</label>
+                <label for="roleSwitcher">Active Role (dev login)</label>
                 <select id="roleSwitcher">
-                    <option value="Admin" selected>Admin</option>
-                    <option value="HR">HR</option>
-                    <option value="Reviewer">Reviewer</option>
-                    <option value="Coordinator">Coordinator</option>
+                    <option value="admin" selected>Admin</option>
+                    <option value="hr">HR</option>
+                    <option value="reviewer">Reviewer</option>
+                    <option value="coordinator">Coordinator</option>
                 </select>
             </div>
             <nav class="nav-list">
@@ -36,18 +36,22 @@
                 <div class="topbar-controls">
                     <select id="occasionFilter">
                         <option value="All">All Occasions</option>
-                        <option value="Birthday">Birthday</option>
-                        <option value="Joining Anniversary">Joining Anniversary</option>
-                        <option value="Silver Jubilee (25 Years)">Silver Jubilee (25 Years)</option>
-                        <option value="Retirement">Retirement</option>
+                        <option value="birthday">Birthday</option>
+                        <option value="joining_anniversary">Joining Anniversary</option>
+                        <option value="service_milestone">Service Milestone</option>
+                        <option value="silver_jubilee">Silver Jubilee (25 Years)</option>
+                        <option value="retirement">Retirement</option>
                     </select>
                     <select id="statusFilter">
-                        <option value="All Pending">All Pending &amp; Active</option>
-                        <option value="Rejected">Rejected</option>
+                        <option value="pending">Pending Review</option>
+                        <option value="rejected">Rejected</option>
                     </select>
                     <input type="text" id="searchInput" placeholder="Search staff or department...">
+                    <button type="button" id="scanBtn" class="btn btn-secondary" title="Find occasions due soon and create drafts">Scan for Occasions</button>
+                    <button type="button" id="dispatchBtn" class="btn btn-secondary" title="Send approved emails whose time has come">Send Due Emails</button>
                 </div>
             </header>
+                <div id="apiBanner" class="card" style="display: none; border-color: #8A1538; margin-bottom: 18px;"></div>
                 <section id="screen-milestones" class="screen active">
                     <div id="bulkActionBar" class="bulk-action-bar" style="display: none;">
                         <span id="bulkSelectedCount">0 selected</span>
@@ -107,17 +111,20 @@
                         <h2>Occasion Template &amp; Rule Configuration</h2>
                         <label for="templateOccasionSelect">Select Occasion</label>
                         <select id="templateOccasionSelect">
-                            <option value="Birthday">Birthday</option>
-                            <option value="Joining Anniversary">Joining Anniversary</option>
-                            <option value="Silver Jubilee (25 Years)">Silver Jubilee (25 Years)</option>
-                            <option value="Retirement">Retirement</option>
+                            <option value="birthday">Birthday</option>
+                            <option value="joining_anniversary">Joining Anniversary</option>
+                            <option value="service_milestone">Service Milestone</option>
+                            <option value="silver_jubilee">Silver Jubilee (25 Years)</option>
+                            <option value="retirement">Retirement</option>
                         </select>
+                        <label for="templateSubject">Subject Template</label>
+                        <input type="text" id="templateSubject">
                         <label for="templateEditor">Approved Template Body</label>
+                        <p class="feedback-text" style="margin: 0 0 6px; color: var(--text-muted);">Placeholders: $name, $department, $designation, $years, $duration (filled from the staff record).</p>
                         <textarea id="templateEditor" rows="6"></textarea>
-                        <label class="checkbox-row" style="display: none;"><input type="checkbox" id="requireApprovalCheck"> Require human coordinator/HR approval before scheduling</label>
                         <div class="action-row">
                             <button type="button" id="saveTemplateBtn" class="btn-primary">Save Template Rule</button>
-                            <button type="button" id="proceedToDraftBtn" class="btn-secondary">Proceed to Draft &amp; Schedule</button>
+                            <button type="button" id="proceedToDraftBtn" class="btn-secondary">Back to Open Draft</button>
                         </div>
                         <p id="templateFeedback" class="feedback-text"></p>
                     </div>
@@ -141,7 +148,6 @@
                 </section>
         </main>
     </div>
-    <script src="sample-data.js"></script>
     <script src="app.js"></script>
 </body>
 </html>

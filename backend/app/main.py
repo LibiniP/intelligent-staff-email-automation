@@ -41,6 +41,7 @@ def draft_out(d: Draft, staff: Staff) -> dict:
         "designation": staff.designation, "category": staff.category, "department": staff.department,
         "to": mask(staff.email), "occasion": d.occasion, "occasion_date": d.occasion_date.isoformat(),
         "subject": d.subject, "body": d.body, "status": d.status, "generated_by": d.generated_by,
+        "template_text": d.template_text, "rejection_reason": d.rejection_reason,
         "scheduled_for": d.scheduled_for.isoformat() if d.scheduled_for else None, "error": d.error,
     }
 
@@ -85,9 +86,33 @@ def regenerate(draft_id: int, db: Session = Depends(get_db), u: User = Depends(r
     return draft_out(d, db.get(Staff, d.staff_id))
 
 
+class RejectBody(BaseModel):
+    reason: str = Field(min_length=1, max_length=500)
+
+
+class BulkApproveBody(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=500)
+    confirm_ai: bool = False  # the reviewer looked at the AI-assisted drafts in this batch
+
+
+class BulkRejectBody(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=500)
+    reason: str = Field(min_length=1, max_length=500)
+
+
+@app.post("/api/drafts/bulk-approve")
+def bulk_approve(body: BulkApproveBody, db: Session = Depends(get_db), u: User = Depends(require("hr", "reviewer"))):
+    return services.bulk_approve(db, body.ids, u.name, body.confirm_ai)
+
+
+@app.post("/api/drafts/bulk-reject")
+def bulk_reject(body: BulkRejectBody, db: Session = Depends(get_db), u: User = Depends(require("hr", "reviewer"))):
+    return _act(services.bulk_reject, db, body.ids, u.name, body.reason)
+
+
 @app.post("/api/drafts/{draft_id}/reject")
-def reject(draft_id: int, db: Session = Depends(get_db), u: User = Depends(require("hr", "reviewer"))):
-    d = _act(services.reject, db, draft_id, u.name)
+def reject(draft_id: int, body: RejectBody, db: Session = Depends(get_db), u: User = Depends(require("hr", "reviewer"))):
+    d = _act(services.reject, db, draft_id, u.name, body.reason)
     return draft_out(d, db.get(Staff, d.staff_id))
 
 

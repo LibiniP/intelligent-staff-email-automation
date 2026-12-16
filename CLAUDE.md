@@ -8,7 +8,8 @@ Pipeline: Staff data -> Milestone detection -> Rules -> Context -> Draft -> Appr
 
 - `graphify-out/GRAPH_REPORT.md` is a map of the code (modules, central functions, how they connect). Read it before exploring. `graphify query "<question>"` answers from the graph.
 - Code lives in `backend/app/`. Dashboard: `frontend/src/` (`index.html`, `styles.css`, `app.js`), served by FastAPI as static files at `/` and calling `/api` for everything (no client-side data). Tests: `backend/tests/`.
-- In `app.js`, anything put into `innerHTML` must go through `escapeHtml`; occasion values are backend kinds (`birthday`, `silver_jubilee`...) with labels in `OCCASION_LABELS`. Requests send `X-User` (sender name) and `X-Role: hr` until Entra ID login exists.
+- In `app.js`, anything put into `innerHTML` must go through `escapeHtml`; occasion values are backend kinds (`birthday`, `silver_jubilee`...) with labels in `OCCASION_LABELS`. Requests send `X-User` (sender name) and `X-Role` (the Active Role switcher) until Entra ID login exists. `CAN` in `app.js` mirrors the backend's `require(...)` roles; the server is the real check.
+- Frontend work goes through a pull request on top of the latest `main`. Never re-add `sample-data.js` or client-side-only state: the dashboard must read and write through `/api`.
 
 ## Run
 
@@ -30,12 +31,12 @@ CLI: `python -m app.cli init-db | import-csv FILE | scan | dispatch`.
 |---|---|
 | `milestones.py` | Pure date logic: which occasions fall in a window. No DB, takes `today`. |
 | `personalize.py` | Builds verified-facts context, renders templates, `guard()` blocks invented facts, optional Claude polish. |
-| `services.py` | Pipeline: `scan_and_draft`, `approve`, `reject`, `edit`, `cancel`, `dispatch_due`. Every step writes `AuditLog`. |
+| `services.py` | Pipeline: `scan_and_draft`, `approve`, `reject` (reason required), `bulk_approve`/`bulk_reject` (one failure never blocks the rest), `edit`, `regenerate`, `cancel`, `dispatch_due`. Every step writes `AuditLog`. |
 | `models.py` | Staff, Template, Rule, Draft (unique per staff+occasion+year), AuditLog. |
 | `importer.py` | CSV or Excel (all sheets with a staff id column) -> Staff upsert by `employee_id`. Header names matched via `ALIASES`. Only ACTIVE/ON_LEAVE staff are active. |
 | `graph.py` | Microsoft Graph `sendMail`. Mock mode (`MOCK_OUTBOX`) unless all four `GRAPH_*` vars set. |
 | `auth.py` | DEV ONLY header auth (`X-Role`). Entra ID login not built yet. |
-| `main.py` | FastAPI routes under `/api` (drafts incl. `regenerate` and approve with `scheduled_for`, templates, rules, audit with staff names, analytics), serves the dashboard at `/`. |
+| `main.py` | FastAPI routes under `/api` (drafts incl. `regenerate`, approve with `scheduled_for`, reject with required `reason`, `bulk-approve`/`bulk-reject` with batch IDs and `confirm_ai`; templates, rules, audit with staff names, analytics), serves the dashboard at `/`. |
 | `config.py` | Env settings, milestone years, `ALWAYS_REVIEW` occasions. |
 | `seed.py` | Default templates, rules, fake demo staff. |
 

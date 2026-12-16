@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from . import config, graph
 from .milestones import Occasion, occasions_for, years_of_service
 from .models import AuditLog, Draft, Rule, Staff, Template, local_now
-from .personalize import TemplateError, draft_email, validate_message
+from .personalize import TemplateError, draft_email, template_text, validate_message
 
 
 def today() -> date:
@@ -48,6 +48,7 @@ def scan_and_draft(db: Session, today: date, actor: str = "system") -> list[Draf
             draft = Draft(
                 staff_id=staff.id, occasion=occ.kind, occasion_year=occ.year, occasion_date=occ.on,
                 subject=subject, body=body, generated_by=by,
+                template_text=template_text(tmpl, staff, occ) if by == "llm" else None,
             )
             try:
                 # savepoint: a duplicate from a parallel scan must not undo this scan's other drafts
@@ -69,14 +70,15 @@ def schedule(db: Session, draft: Draft, rule: Rule, actor: str) -> None:
     audit(db, draft.id, actor, "scheduled", draft.scheduled_for.isoformat())
 
 
-def approve(db: Session, draft_id: int, actor: str, send_at: datetime | None = None) -> Draft:
+def approve(db: Session, draft_id: int, actor: str, send_at: datetime | None = None,
+            batch: str | None = None) -> Draft:
     """Approve and schedule. send_at overrides the rule's send hour; it may not be in the past."""
     draft = _get_pending(db, draft_id)
     if send_at is not None and send_at < local_now().replace(second=0, microsecond=0):
         raise ValueError("send time is in the past")
     validate_message(draft.subject, draft.body)
     rule = db.scalar(select(Rule).where(Rule.occasion == draft.occasion))
-    audit(db, draft.id, actor, "approved")
+    audit(db, draft.id, actor, "approved", f"batch {batch}" if batch else None)
     schedule(db, draft, rule or Rule(occasion=draft.occasion, send_hour=9), actor)
     if send_at is not None and send_at != draft.scheduled_for:
         draft.scheduled_for = send_at
@@ -98,17 +100,56 @@ def regenerate(db: Session, draft_id: int, actor: str) -> Draft:
         draft.subject, draft.body, draft.generated_by = draft_email(tmpl, staff, occ)
     except TemplateError as e:
         raise ValueError(str(e))
+    draft.template_text = template_text(tmpl, staff, occ) if draft.generated_by == "llm" else None
     audit(db, draft.id, actor, "regenerated", f"template {tmpl.id} v{tmpl.version}")
     db.commit()
     return draft
 
 
-def reject(db: Session, draft_id: int, actor: str, reason: str = "") -> Draft:
+def reject(db: Session, draft_id: int, actor: str, reason: str, batch: str | None = None) -> Draft:
+    reason = (reason or "").strip()
+    if not reason:
+        raise ValueError("a reason is required to reject a draft")
     draft = _get_pending(db, draft_id)
     draft.status = "rejected"
-    audit(db, draft.id, actor, "rejected", reason)
+    draft.rejection_reason = reason
+    audit(db, draft.id, actor, "rejected", f"{reason} (batch {batch})" if batch else reason)
     db.commit()
     return draft
+
+
+def new_batch_id() -> str:
+    return local_now().strftime("B%Y%m%d-%H%M%S-%f")
+
+
+def bulk_approve(db: Session, ids: list[int], actor: str, confirm_ai: bool = False) -> dict:
+    """Approve many drafts at their rule's send hour. One failure never blocks the others."""
+    batch, results = new_batch_id(), []
+    for draft_id in dict.fromkeys(ids):
+        draft = db.get(Draft, draft_id)
+        try:
+            if draft and draft.generated_by == "llm" and not confirm_ai:
+                raise ValueError("AI-assisted draft: open its preview or confirm the AI group first")
+            approve(db, draft_id, actor, batch=batch)
+            results.append({"id": draft_id, "ok": True})
+        except ValueError as e:
+            db.rollback()
+            results.append({"id": draft_id, "ok": False, "error": str(e)})
+    return {"batch": batch, "results": results}
+
+
+def bulk_reject(db: Session, ids: list[int], actor: str, reason: str) -> dict:
+    if not (reason or "").strip():
+        raise ValueError("a reason is required to reject drafts")
+    batch, results = new_batch_id(), []
+    for draft_id in dict.fromkeys(ids):
+        try:
+            reject(db, draft_id, actor, reason, batch=batch)
+            results.append({"id": draft_id, "ok": True})
+        except ValueError as e:
+            db.rollback()
+            results.append({"id": draft_id, "ok": False, "error": str(e)})
+    return {"batch": batch, "results": results}
 
 
 def edit(db: Session, draft_id: int, actor: str, subject: str, body: str) -> Draft:

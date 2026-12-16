@@ -105,6 +105,11 @@ def _llm_polish(subject: str, body: str, ctx: dict, occasion: str) -> str | None
         return None
 
 
+def template_text(template, staff, occ: Occasion) -> str:
+    """The plain template body for this person, as it reads before any AI polish."""
+    return render(template, build_context(staff, occ))[1]
+
+
 def draft_email(template, staff, occ: Occasion) -> tuple[str, str, str]:
     """Return (subject, body, generated_by). Falls back to the template on guard failure."""
     ctx = build_context(staff, occ)

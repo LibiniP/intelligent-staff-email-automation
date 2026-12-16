@@ -72,6 +72,9 @@ class Draft(Base):
     status: Mapped[str] = mapped_column(String(20), default="pending")
     scheduled_for: Mapped[datetime | None] = mapped_column(DateTime, default=None)
     generated_by: Mapped[str] = mapped_column(String(20), default="template")
+    # for AI-assisted drafts: the template wording, so a reviewer can compare it with the AI text
+    template_text: Mapped[str | None] = mapped_column(Text, default=None)
+    rejection_reason: Mapped[str | None] = mapped_column(Text, default=None)
     error: Mapped[str | None] = mapped_column(Text, default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=local_now)
     sent_at: Mapped[datetime | None] = mapped_column(DateTime, default=None)

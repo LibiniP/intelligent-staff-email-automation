@@ -37,21 +37,26 @@ Staff Data → Milestone Detection → Communication Rules → Context Selection
 
 The admin dashboard at http://127.0.0.1:8000 is connected to the backend: everything it shows comes from the database, and every action goes through the API, so it is saved, audited and protected by the backend's checks.
 
-The top bar has **Scan for Occasions** (find occasions due soon and create drafts) and **Send Due Emails** (send approved emails whose time has come), plus an occasion filter and search. The sidebar has six screens:
+The top bar has **Scan for Occasions** (find occasions due soon and create drafts) and **Send Due Emails** (send approved emails whose time has come), plus filters for occasion and status (Pending Review / Rejected) and a search box. The sidebar has an **Active Role** switcher and six screens:
 
 | Screen | What it does |
 |---|---|
-| **Upcoming Occasions** | Drafts waiting for review, with title, name, role, department, date and status. Filter by occasion or search. *Review & Celebrate* opens the template for that person. |
-| **Templates & Rules** | Edit the subject and body template for an occasion using `$name`, `$department`, `$designation`, `$years`, `$duration`, with a letterhead preview filled in for the selected person. Saving re-creates that person's draft from the new template; the server refuses unknown placeholders. *Proceed to Draft & Schedule* unlocks after saving. |
-| **Draft & Schedule** | The personalized email for the selected person (recipient shown masked), sender name (added to the subject and sign-off and remembered in this browser), subject, message and send date and time. *Approve & Schedule* saves any edits and schedules it; *Delete Draft* clears the message so it can be rewritten. |
+| **Upcoming Occasions** | Drafts grouped by occasion and date, each row showing name, role, department, subject, a preview of the text and whether it came from the template or AI. Tick rows (or *Select all in group*) for **Bulk Approve** or **Bulk Reject** with a shared reason; each bulk action gets one batch ID in the audit log, and one bad draft never blocks the others. *Open Draft* opens a single draft. The *Rejected* filter lists rejected drafts with their reasons. |
+| **Templates & Rules** | Edit the subject and body template for an occasion using `$name`, `$department`, `$designation`, `$years`, `$duration`, with a letterhead preview. If a draft is open, saving re-creates it from the new template and *Back to Open Draft* returns to it. The server refuses unknown placeholders. |
+| **Draft & Schedule** | One draft: who it is for (recipient masked), role, department, occasion and status; for AI-assisted drafts a **Template vs AI text** side-by-side comparison. Sender name (added to the subject and sign-off, remembered in this browser), subject, message and send time. *Approve & Schedule* saves edits and schedules it, *Regenerate from Template* replaces the text with a fresh copy, *Reject Draft* needs a reason. |
 | **Approved & Scheduled** | Scheduled, sent and failed emails. *Preview Email* shows the exact recipient, subject, time and text; *Cancel* stops a scheduled email. |
 | **Sent History & Audit** | Every action from the backend audit log: generated, template updated, edited, approved, scheduled, sent, cancelled, with who did it and when. |
 | **Analytics** | Totals for occasions, pending review, approved/sent and audit records. |
 
 Approving shows an occasion-themed celebration animation (confetti for birthdays and Silver Jubilee, flowers for retirement).
 
+**Roles.** Admin and HR can do everything. A Reviewer can open, approve, reject and regenerate drafts but cannot edit templates, scan or send. A Coordinator can only view drafts, scheduled emails and analytics. The server enforces this on every request; the dashboard just hides what a role cannot use. Until Entra ID login exists, the *Active Role* switcher picks the role (dev login only, anyone can pick Admin).
+
+**AI-assisted drafts** are never bulk-approved blindly: the reviewer must open each one, or tick *Confirm AI-assisted group review* for its group, and the server refuses an AI draft in a bulk approve without that confirmation.
+
 Safety checks in the dashboard:
-- Approval is blocked without a sender name, a real message body or a subject, if any placeholder (`$name`, `{{name}}`) is left, or if the send time is in the past (the server checks the time again).
+- Approval is blocked without a sender name, a real message body or a subject, if any placeholder (`$name`, `{{name}}`) is left, or if the send time is in the past (the server checks all of these again). For an occasion that is today and past its usual send hour, the suggested time is the next 15-minute slot.
+- Rejecting, one draft or many, needs a reason; the reason is stored and shown.
 - Staff facts are filled in by the server from the staff record, never typed in by the dashboard.
 - Emails go only to the staff member the occasion belongs to; the dashboard cannot send to arbitrary addresses.
 - All displayed text is escaped, so names or emails cannot inject code into the page.
@@ -61,7 +66,7 @@ Safety checks in the dashboard:
 
 Mock data only (the fictional staff in `staff_dataset.xlsx`).
 
-**Upcoming occasions**
+**Upcoming occasions, grouped, with bulk actions**
 
 ![Upcoming occasions](docs/screenshots/1-upcoming.png)
 
@@ -69,9 +74,13 @@ Mock data only (the fictional staff in `staff_dataset.xlsx`).
 
 ![Templates and rules](docs/screenshots/2-templates.png)
 
-**Draft & schedule**
+**Draft & schedule, with template vs AI comparison**
 
 ![Draft and schedule](docs/screenshots/3-draft.png)
+
+**Rejected filter, with reasons**
+
+![Rejected drafts](docs/screenshots/7-rejected.png)
 
 **Approved & scheduled, with sent-email preview**
 
@@ -147,6 +156,11 @@ Then `.venv/bin/uvicorn app.main:app --reload`, or `python -m app.cli scan` / `d
 
 ## Recent changes
 
+**16 December 2026 (later)**
+- Review-screen features (WP5) by the frontend team, merged into the connected dashboard: grouped review list, bulk approve and bulk reject with batch IDs, reject with a required reason (replaces Delete Draft), Rejected filter, Regenerate from Template, Template vs AI comparison, and an Active Role switcher.
+- Backend: `POST /api/drafts/bulk-approve` and `/bulk-reject` (per-draft results, shared batch ID, AI drafts need `confirm_ai`), reject requires a reason, drafts store `rejection_reason` and, for AI drafts, the original `template_text`. 47 tests.
+- WP1 (merged PR #1): service years count completed time only; every email is validated on create, edit, approve and send.
+
 **16 December 2026**
 - New dashboard design (six screens, letterhead preview, celebration animation) by the frontend team.
 - The dashboard is now connected to the backend: it reads and saves everything through `/api`, with Scan, Send and Cancel buttons, template editing that re-creates the selected person's draft, and approval with a custom send time.
@@ -158,7 +172,7 @@ Then `.venv/bin/uvicorn app.main:app --reload`, or `python -m app.cli scan` / `d
 **Built:** milestone engine, rules, templates, fact-guarded drafting, approval with custom send time, scheduling, cancel, audit, duplicate guard, opt-out, analytics, CSV/Excel import, and a redesigned dashboard connected to all of it.
 
 **Not done yet:**
-1. Entra ID login. The dashboard currently signs every request as the `hr` role with the typed sender name (dev header auth), so anyone who can open it can act as HR.
+1. Entra ID login. The dashboard currently sends the role chosen in the *Active Role* switcher with the typed sender name (dev header auth), so anyone who can open it can act as Admin.
 2. Live Microsoft Graph send test with an IT-approved app and a test mailbox.
 3. Background worker for scan and dispatch (today they are the two top-bar buttons).
 4. Alembic migrations.
