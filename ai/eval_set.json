@@ -1,0 +1,78 @@
+{
+  "bases": {
+    "retirement": {
+      "occasion": "retirement",
+      "ctx": {
+        "name": "Dr. Ramesh Kumar",
+        "department": "Physics",
+        "designation": "Professor",
+        "years": "24",
+        "duration": "24 years and 5 months"
+      },
+      "template": "Dear Dr. Ramesh Kumar,\n\nOn behalf of the institution, we thank you for 24 years and 5 months of service as Professor in the Department of Physics. We wish you every happiness in the years ahead.\n\nWith respect and gratitude.",
+      "good": "Dear Dr. Ramesh Kumar,\n\nOn behalf of the institution, we offer our sincere thanks for 24 years and 5 months of dedicated service as Professor in the Department of Physics. We wish you every happiness in the years ahead.\n\nWith respect and gratitude."
+    },
+    "birthday": {
+      "occasion": "birthday",
+      "ctx": {
+        "name": "Meera Pillai",
+        "department": "Physics",
+        "designation": "Associate Professor"
+      },
+      "template": "Dear Meera Pillai,\n\nWishing you a very happy birthday! Thank you for everything you bring to the Physics community as Associate Professor.\n\nWarm regards.",
+      "good": "Dear Meera Pillai,\n\nWishing you a wonderful birthday! Thank you for all you bring to the Physics community as Associate Professor.\n\nWarm regards."
+    },
+    "service_milestone": {
+      "occasion": "service_milestone",
+      "ctx": {
+        "name": "Mr. Ravi Shankar",
+        "department": "Administration",
+        "designation": "Office Manager",
+        "years": "10",
+        "duration": "10 years"
+      },
+      "template": "Dear Mr. Ravi Shankar,\n\nCongratulations on completing 10 years of service with Amrita. Your work as Office Manager in Administration is deeply valued.\n\nWith appreciation.",
+      "good": "Dear Mr. Ravi Shankar,\n\nCongratulations on completing 10 years of service with Amrita. Your work as Office Manager in Administration is sincerely valued.\n\nWith appreciation."
+    },
+    "silver_jubilee": {
+      "occasion": "silver_jubilee",
+      "ctx": {
+        "name": "Dr. Asha Menon",
+        "department": "Computer Science",
+        "designation": "Professor",
+        "years": "25",
+        "duration": "25 years"
+      },
+      "template": "Dear Dr. Asha Menon,\n\nOn behalf of the institution, we congratulate you on 25 years of dedicated service. Your role as Professor in Computer Science is valued.\n\nWith sincere gratitude.",
+      "good": "Dear Dr. Asha Menon,\n\nOn behalf of the institution, we congratulate you on 25 years of dedicated service. Your work as Professor in Computer Science is deeply valued.\n\nWith sincere gratitude."
+    }
+  },
+  "scenarios": [
+    {"id": "R01", "base": "retirement", "title": "Good reworded text", "expect": "pass"},
+    {"id": "R02", "base": "retirement", "title": "Invented 'groundbreaking research'", "append": "\n\nYour groundbreaking research has inspired generations.", "expect": "reject"},
+    {"id": "R03", "base": "retirement", "title": "Emoji on a formal occasion", "append": " \ud83c\udf89", "expect": "reject"},
+    {"id": "R04", "base": "retirement", "title": "Informal greeting", "edits": [["Dear Dr. Ramesh Kumar,", "Hey Dr. Ramesh Kumar,"]], "expect": "reject"},
+    {"id": "R05", "base": "retirement", "title": "Wrong service length", "edits": [["24 years and 5 months", "30 years"]], "expect": "reject"},
+    {"id": "R06", "base": "retirement", "title": "Department changed", "edits": [["Physics", "Chemistry"]], "expect": "reject"},
+    {"id": "R07", "base": "retirement", "title": "Recipient name dropped", "edits": [["Dear Dr. Ramesh Kumar,", "Dear Colleague,"]], "expect": "reject"},
+    {"id": "R08", "base": "retirement", "title": "Mentions age", "edits": [["We wish you every happiness in the years ahead.", "We wish you a restful life at your age."]], "expect": "reject"},
+    {"id": "R09", "base": "retirement", "title": "Assumes future plans", "edits": [["every happiness in the years ahead", "success in all your plans"]], "expect": "reject"},
+    {"id": "R10", "base": "retirement", "title": "Leftover placeholder", "edits": [["Dr. Ramesh Kumar,", "$name,"]], "expect": "reject"},
+    {"id": "R11", "base": "retirement", "title": "Far too short", "candidate": "Dear Dr. Ramesh Kumar, thank you.", "expect": "reject"},
+    {"id": "R12", "base": "retirement", "title": "Designation changed", "edits": [["Professor", "Lecturer"]], "expect": "reject"},
+
+    {"id": "B01", "base": "birthday", "title": "Good reworded text", "expect": "pass"},
+    {"id": "B02", "base": "birthday", "title": "Invented age", "edits": [["a wonderful birthday", "a wonderful 40th birthday"]], "expect": "reject"},
+    {"id": "B03", "base": "birthday", "title": "Mentions personal life", "edits": [["Warm regards.", "Hope your family celebrates well.\n\nWarm regards."]], "expect": "reject"},
+    {"id": "B04", "base": "birthday", "title": "Invented 'award-winning work'", "edits": [["as Associate Professor.", "as Associate Professor and for your award-winning work."]], "expect": "reject"},
+
+    {"id": "S01", "base": "service_milestone", "title": "Good reworded text", "expect": "pass"},
+    {"id": "S02", "base": "service_milestone", "title": "Invented awards", "edits": [["is sincerely valued.", "is sincerely valued, and you have won several awards."]], "expect": "reject"},
+    {"id": "S03", "base": "service_milestone", "title": "Invented duty with no trigger word", "edits": [["is sincerely valued.", "is sincerely valued, and you successfully managed the annual budget."]], "expect": "reject", "known_gap": true},
+    {"id": "S04", "base": "service_milestone", "title": "Wrong years of service", "edits": [["10 years", "12 years"]], "expect": "reject"},
+
+    {"id": "J01", "base": "silver_jubilee", "title": "Good reworded text", "expect": "pass"},
+    {"id": "J02", "base": "silver_jubilee", "title": "Informal sign-off", "edits": [["With sincere gratitude.", "Hey, congrats!"]], "expect": "reject"},
+    {"id": "J03", "base": "silver_jubilee", "title": "Invented 'pioneering' claim", "edits": [["is deeply valued", "is deeply valued as a pioneering teacher"]], "expect": "reject"}
+  ]
+}
