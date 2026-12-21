@@ -27,3 +27,10 @@ ANTHROPIC_MODEL = os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-5-5")
 
 # Occasions that always need a human, whatever the rule says.
 ALWAYS_REVIEW = {"retirement", "promotion", "silver_jubilee"}
+
+# Lateness (WP3). Up to ON_TIME_HOURS late is still a normal send; after that a send inside the
+# rule's grace window goes out as "belated"; after the window it expires and nothing is sent.
+ON_TIME_HOURS = 1
+DEFAULT_GRACE_HOURS = 48
+# These never go out belated unless a person re-confirms: a late one goes back to pending.
+RECONFIRM_IF_LATE = {"retirement", "silver_jubilee"}

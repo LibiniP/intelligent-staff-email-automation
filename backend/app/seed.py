@@ -36,6 +36,18 @@ TEMPLATES = {
     ),
 }
 
+# Approved wording for a greeting that goes out late (WP3). Only $name-style verified fields.
+BELATED = {
+    "birthday": ("Belated Happy Birthday, $name!", "Please accept our belated birthday wishes."),
+    "joining_anniversary": ("Belated greetings on your anniversary with Amrita, $name",
+                            "Please accept our belated greetings on your work anniversary."),
+    "service_milestone": ("Belated congratulations on $years years of service, $name",
+                          "Please accept our belated congratulations on this milestone."),
+    "silver_jubilee": ("Belated congratulations on your Silver Jubilee, $name",
+                       "Please accept our belated congratulations on your Silver Jubilee."),
+    "retirement": ("With gratitude, $name", "Please accept our belated good wishes."),
+}
+
 RULES = {
     "birthday": dict(days_ahead=3, requires_approval=False, send_hour=8),
     "joining_anniversary": dict(days_ahead=5, requires_approval=True, send_hour=9),
@@ -54,10 +66,12 @@ DEMO_STAFF = [
 def seed_defaults(db: Session) -> None:
     if not db.scalar(select(Template.id)):
         for occ, (subj, body) in TEMPLATES.items():
-            db.add(Template(occasion=occ, subject=subj, body=body))
+            b_subj, b_intro = BELATED[occ]
+            db.add(Template(occasion=occ, subject=subj, body=body,
+                            belated_subject=b_subj, belated_intro=b_intro))
     if not db.scalar(select(Rule.id)):
         for occ, kw in RULES.items():
-            db.add(Rule(occasion=occ, **kw))
+            db.add(Rule(occasion=occ, grace_hours=48, **kw))
     db.commit()
 
 

@@ -166,6 +166,7 @@ class RuleBody(BaseModel):
     days_ahead: int = Field(ge=0, le=365)
     requires_approval: bool
     send_hour: int = Field(ge=0, le=23)
+    grace_hours: int | None = Field(None, ge=1, le=720)  # how late a greeting may still go out as belated
 
 
 @app.put("/api/rules/{occasion}")
@@ -173,8 +174,9 @@ def update_rule(occasion: str, body: RuleBody, db: Session = Depends(get_db), u:
     r = db.scalar(select(Rule).where(Rule.occasion == occasion))
     if not r:
         raise HTTPException(404, "no such rule")
-    for k, v in body.model_dump().items():
-        setattr(r, k, v)
+    for k, v in body.model_dump(exclude_unset=True).items():
+        if v is not None:
+            setattr(r, k, v)
     services.audit(db, None, u.name, "rule_updated", occasion)
     db.commit()
     return {"ok": True}
@@ -188,6 +190,8 @@ def templates(db: Session = Depends(get_db), _: User = Depends(require("hr"))):
 class TemplateBody(BaseModel):
     subject: str = Field(min_length=1, max_length=200)
     body: str = Field(min_length=1)
+    belated_subject: str | None = Field(None, min_length=1, max_length=200)
+    belated_intro: str | None = Field(None, min_length=1)
 
 
 @app.put("/api/templates/{template_id}")
@@ -195,10 +199,14 @@ def update_template(template_id: int, body: TemplateBody, db: Session = Depends(
     t = db.get(Template, template_id)
     if not t:
         raise HTTPException(404, "no such template")
-    bad = check_template(body.subject, body.body)
+    bad = check_template(body.subject + " " + (body.belated_subject or ""), body.body + " " + (body.belated_intro or ""))
     if bad:
         raise HTTPException(422, f"unknown placeholder(s): {', '.join(bad)}. Allowed: name, department, designation, years, duration")
     t.subject, t.body, t.version = body.subject, body.body, t.version + 1
+    if body.belated_subject is not None:
+        t.belated_subject = body.belated_subject
+    if body.belated_intro is not None:
+        t.belated_intro = body.belated_intro
     services.audit(db, None, u.name, "template_updated", f"{t.occasion} v{t.version}")
     db.commit()
     return {"ok": True, "version": t.version}

@@ -3,25 +3,62 @@ import os
 import socket
 import uuid
 from datetime import date, datetime, time, timedelta
+from types import SimpleNamespace
 
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from . import config, graph
+from . import config, graph, seed
 from .milestones import Occasion, occasions_for, years_of_service
 from .models import AuditLog, Draft, Rule, Staff, Template, local_now
 from .personalize import (
-    TemplateError, ai_polish_allowed, draft_email, last_ai_note, template_text, validate_message,
+    TemplateError, ai_polish_allowed, build_context, draft_email, last_ai_note, render, template_text,
+    validate_message,
 )
+
+
+class ExpiredError(ValueError):
+    """The occasion is too far in the past to send even a belated greeting. The draft is marked expired."""
 
 
 def today() -> date:
     return local_now().date()
 
 
+def clock() -> datetime:
+    """Local time used by the lateness check at approval. Tests replace it; dispatch takes `now` instead."""
+    return local_now()
+
+
 def audit(db: Session, draft_id: int | None, actor: str, action: str, detail: str | None = None) -> None:
     db.add(AuditLog(draft_id=draft_id, actor=actor, action=action, detail=detail))
+
+
+def _occasion_of(draft: Draft, staff: Staff) -> Occasion:
+    years = None if draft.occasion == "birthday" else years_of_service(staff.joining_date, draft.occasion_date)
+    return Occasion(draft.occasion, draft.occasion_date, draft.occasion_year, years)
+
+
+def due_at(draft: Draft, rule: Rule | None) -> datetime:
+    """When the greeting is meant to go out: the occasion day at the rule's send hour."""
+    hour = rule.send_hour if rule and rule.send_hour is not None else 9
+    return datetime.combine(draft.occasion_date, time(hour))
+
+
+def grace_hours(rule: Rule | None) -> int:
+    return rule.grace_hours if rule and rule.grace_hours else config.DEFAULT_GRACE_HOURS
+
+
+def lateness(rule: Rule | None, due: datetime, now: datetime) -> tuple[str, float]:
+    """('on_time' | 'belated' | 'expired', hours late). The three rows of the WP3 rule table."""
+    delay = now - due
+    hours = round(delay.total_seconds() / 3600, 1)
+    if delay <= timedelta(hours=config.ON_TIME_HOURS):
+        return "on_time", hours
+    if delay <= timedelta(hours=grace_hours(rule)):
+        return "belated", hours
+    return "expired", hours
 
 
 def scan_and_draft(db: Session, today: date, actor: str = "system") -> list[Draft]:
@@ -87,9 +124,21 @@ def approve(db: Session, draft_id: int, actor: str, send_at: datetime | None = N
         raise ValueError("send time is in the past")
     validate_message(draft.subject, draft.body)
     rule = db.scalar(select(Rule).where(Rule.occasion == draft.occasion))
+    # the occasion may already be behind us (approved late, or sent back for re-confirmation)
+    state, hours = lateness(rule, due_at(draft, rule), clock())
+    if state == "expired":
+        draft.status = "expired"
+        audit(db, draft.id, actor, "expired", f"{hours} h after the occasion; grace window {grace_hours(rule)} h")
+        db.commit()
+        raise ExpiredError(f"the occasion passed {hours} h ago, beyond the {grace_hours(rule)} h grace window: expired")
     audit(db, draft.id, actor, "approved", f"batch {batch}" if batch else None)
     schedule(db, draft, rule or Rule(occasion=draft.occasion, send_hour=9), actor)
-    if send_at is not None and send_at != draft.scheduled_for:
+    if state == "belated":
+        # this approval is the human re-confirmation: it goes out now, worded as belated
+        draft.belated_ok = True
+        draft.scheduled_for = send_at or clock().replace(second=0, microsecond=0)
+        audit(db, draft.id, actor, "approved_belated", f"{hours} h after the occasion")
+    elif send_at is not None and send_at != draft.scheduled_for:
         draft.scheduled_for = send_at
         audit(db, draft.id, actor, "rescheduled", send_at.isoformat())
     db.commit()
@@ -103,8 +152,7 @@ def regenerate(db: Session, draft_id: int, actor: str) -> Draft:
     if not tmpl:
         raise ValueError("no active template for this occasion")
     staff = db.get(Staff, draft.staff_id)
-    years = None if draft.occasion == "birthday" else years_of_service(staff.joining_date, draft.occasion_date)
-    occ = Occasion(draft.occasion, draft.occasion_date, draft.occasion_year, years)
+    occ = _occasion_of(draft, staff)
     rule = db.scalar(select(Rule).where(Rule.occasion == draft.occasion))
     try:
         with ai_polish_allowed(bool(rule and rule.ai_polish)):
@@ -243,14 +291,41 @@ def _claim_next(db: Session, now: datetime, me: str) -> Draft | None:
         db.rollback()  # someone else got it first
 
 
-def _finish(db: Session, draft_id: int, me: str, status: str, detail: str | None = None, **values) -> None:
+def _finish(db: Session, draft_id: int, me: str, status: str, detail: str | None = None,
+            action: str | None = None, **values) -> None:
     """Record the outcome and its audit entry together, only for a row we still own."""
     done = db.execute(update(Draft).where(
         Draft.id == draft_id, Draft.claimed_by == me, Draft.status.in_(("sending", "needs_check"))
     ).values(status=status, **values))
     if done.rowcount == 1:
-        audit(db, draft_id, "system", status, detail)
+        audit(db, draft_id, "system", action or status, detail)
     db.commit()
+
+
+def _requeue(db: Session, draft_id: int, me: str, detail: str) -> None:
+    """A late retirement or jubilee greeting goes back to pending so a person re-confirms it."""
+    done = db.execute(update(Draft).where(
+        Draft.id == draft_id, Draft.claimed_by == me, Draft.status == "sending"
+    ).values(status="pending", scheduled_for=None, claimed_at=None, claimed_by=None, belated_ok=False))
+    if done.rowcount == 1:
+        audit(db, draft_id, "system", "reconfirm_needed", detail)
+    db.commit()
+
+
+def _belated_message(db: Session, draft: Draft, staff: Staff) -> tuple[str, str]:
+    """Approved belated subject plus opening line. No free-form text is added at send time."""
+    tmpl = db.scalar(select(Template).where(Template.occasion == draft.occasion, Template.active))
+    fallback = seed.BELATED.get(draft.occasion, (None, None))
+    subj_t = (tmpl.belated_subject if tmpl else None) or fallback[0]
+    intro_t = (tmpl.belated_intro if tmpl else None) or fallback[1]
+    if not subj_t or not intro_t:
+        raise TemplateError("no approved belated wording for this occasion")
+    ctx = build_context(staff, _occasion_of(draft, staff))
+    subject, intro = render(SimpleNamespace(subject=subj_t, body=intro_t), ctx)
+    greeting, sep, rest = draft.body.partition("\n\n")
+    body = f"{greeting}\n\n{intro}\n\n{rest}" if sep and greeting.startswith("Dear ") else f"{intro}\n\n{draft.body}"
+    validate_message(subject, body)
+    return subject, body
 
 
 def dispatch_due(db: Session, now: datetime | None = None) -> int:
@@ -266,12 +341,27 @@ def dispatch_due(db: Session, now: datetime | None = None) -> int:
                 _finish(db, draft.id, me, "cancelled", "recipient opted out or inactive")
                 continue
             rule = db.scalar(select(Rule).where(Rule.occasion == draft.occasion))
+            # lateness is checked after the claim and before anything is sent
+            due = due_at(draft, rule) if draft.belated_ok else (draft.scheduled_for or due_at(draft, rule))
+            state, hours = lateness(rule, due, now)
+            if state == "expired":
+                _finish(db, draft.id, me, "expired", f"{hours} h late; grace window {grace_hours(rule)} h")
+                continue
+            belated = state == "belated" or bool(draft.belated_ok)
+            if belated and draft.occasion in config.RECONFIRM_IF_LATE and not draft.belated_ok:
+                _requeue(db, draft.id, me, f"{hours} h late: needs a person to re-confirm before it goes out")
+                continue
+            subject, body = _belated_message(db, draft, staff) if belated else (draft.subject, draft.body)
             cc = [c.strip() for c in rule.cc.split(",")] if rule and rule.cc else None
-            validate_message(draft.subject, draft.body)  # catches drafts saved before this check
-            graph.send_mail(staff.email, draft.subject, draft.body, cc)
+            validate_message(subject, body)  # catches drafts saved before this check
+            graph.send_mail(staff.email, subject, body, cc)
         except Exception as exc:
             _finish(db, draft.id, me, "failed", str(exc)[:200], error=str(exc)[:500])
         else:
-            _finish(db, draft.id, me, "sent", sent_at=now, error=None)
+            if belated:
+                _finish(db, draft.id, me, "sent", f"{max(hours, 0)} h after the occasion", action="sent_belated",
+                        sent_at=now, error=None, subject=subject, body=body)
+            else:
+                _finish(db, draft.id, me, "sent", sent_at=now, error=None)
             sent += 1
     return sent

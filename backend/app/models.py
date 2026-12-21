@@ -43,6 +43,9 @@ class Template(Base):
     body: Mapped[str] = mapped_column(Text)
     version: Mapped[int] = mapped_column(Integer, default=1)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
+    # WP3: approved wording for a greeting that goes out late. NULL falls back to seed.BELATED.
+    belated_subject: Mapped[str | None] = mapped_column(String(200), default=None)
+    belated_intro: Mapped[str | None] = mapped_column(Text, default=None)
 
 
 class Rule(Base):
@@ -55,8 +58,11 @@ class Rule(Base):
     requires_approval: Mapped[bool] = mapped_column(Boolean, default=True)
     send_hour: Mapped[int] = mapped_column(Integer, default=9)
     cc: Mapped[str | None] = mapped_column(String(400), default=None)
-        # WP7: Admin turns AI polish on per occasion. NULL or False means template only.
+    # WP7: Admin turns AI polish on per occasion. NULL or False means template only.
     ai_polish: Mapped[bool | None] = mapped_column(Boolean, default=False)
+    # WP3: hours after the scheduled time that a late greeting may still go out as belated.
+    # Nullable so ensure_columns can add it to an old database; NULL means DEFAULT_GRACE_HOURS.
+    grace_hours: Mapped[int | None] = mapped_column(Integer, default=48)
 
 
 class Draft(Base):
@@ -70,7 +76,7 @@ class Draft(Base):
     occasion_date: Mapped[date] = mapped_column(Date)
     subject: Mapped[str] = mapped_column(String(200))
     body: Mapped[str] = mapped_column(Text)
-    # pending, approved, rejected, scheduled, sending, sent, failed, needs_check, cancelled
+    # pending, approved, rejected, scheduled, sending, sent, failed, needs_check, cancelled, expired
     status: Mapped[str] = mapped_column(String(20), default="pending")
     scheduled_for: Mapped[datetime | None] = mapped_column(DateTime, default=None)
     generated_by: Mapped[str] = mapped_column(String(20), default="template")
@@ -83,6 +89,8 @@ class Draft(Base):
     # set by whichever dispatcher took the row; a send is only ever made by its claimer
     claimed_at: Mapped[datetime | None] = mapped_column(DateTime, default=None)
     claimed_by: Mapped[str | None] = mapped_column(String(80), default=None)
+    # WP3: a person approved this after the occasion had passed, so it goes out as belated.
+    belated_ok: Mapped[bool | None] = mapped_column(Boolean, default=False)
 
 
 class AuditLog(Base):

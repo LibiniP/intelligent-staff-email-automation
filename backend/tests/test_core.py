@@ -23,7 +23,11 @@ def db():
     s = sessionmaker(bind=engine, expire_on_commit=False)()
     seed_defaults(s)
     graph.MOCK_OUTBOX.clear()
+    # approval checks lateness against this clock; the older tests use occasions in 2026, so keep it before them
+    mp = pytest.MonkeyPatch()
+    mp.setattr(services, "clock", lambda: datetime(2026, 1, 1, 9, 0))
     yield s
+    mp.undo()
     s.close()
     engine.dispose()
 
@@ -125,7 +129,7 @@ def test_failed_send_is_recorded(db, monkeypatch):
     d = db.query(Draft).one()
     services.approve(db, d.id, "hr")
     monkeypatch.setattr(graph, "send_mail", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
-    services.dispatch_due(db, datetime(2026, 6, 2))
+    services.dispatch_due(db, datetime(2026, 6, 1, 9, 30))
     assert d.status == "failed" and "boom" in d.error
 
 
@@ -228,7 +232,7 @@ def test_crash_mid_dispatch_keeps_earlier_sends_marked(db, monkeypatch):
             raise KeyboardInterrupt  # process killed mid-loop
     monkeypatch.setattr(graph, "send_mail", flaky)
     with pytest.raises(KeyboardInterrupt):
-        services.dispatch_due(db, datetime(2026, 6, 2))
+        services.dispatch_due(db, datetime(2026, 6, 1, 9, 30))
     db.rollback()
     assert db.query(Draft).filter_by(status="sent").count() == 1
 
@@ -470,7 +474,7 @@ def test_bad_text_cannot_be_edited_approved_or_sent(db, subject, body):
     assert d.status == "pending"
     d.status, d.scheduled_for = "scheduled", datetime(2026, 6, 1, 9)
     db.commit()
-    assert services.dispatch_due(db, datetime(2026, 6, 2)) == 0
+    assert services.dispatch_due(db, datetime(2026, 6, 1, 9, 30)) == 0
     assert d.status == "failed" and graph.MOCK_OUTBOX == []
 
 
@@ -586,7 +590,7 @@ def scheduled(db, **kw):
     return d
 
 
-DUE = datetime(2026, 6, 2)
+DUE = datetime(2026, 6, 1, 9, 30)  # half an hour after the 09:00 schedule: still on time
 
 
 def test_second_dispatch_during_a_send_does_not_resend(db, monkeypatch):

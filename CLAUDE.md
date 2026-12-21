@@ -37,7 +37,7 @@ CLI: `python -m app.cli init-db | import-csv FILE | scan | dispatch`.
 | `graph.py` | Microsoft Graph `sendMail`. Mock mode (`MOCK_OUTBOX`) unless all four `GRAPH_*` vars set. |
 | `auth.py` | DEV ONLY header auth (`X-Role`). Entra ID login not built yet. |
 | `main.py` | FastAPI routes under `/api` (drafts incl. `regenerate`, approve with `scheduled_for`, reject with required `reason`, `bulk-approve`/`bulk-reject` with batch IDs and `confirm_ai`; templates, rules, audit with staff names, analytics), serves the dashboard at `/`. |
-| `config.py` | Env settings, milestone years, `ALWAYS_REVIEW` occasions. |
+| `config.py` | Env settings, milestone years, `ALWAYS_REVIEW` occasions, lateness settings (`ON_TIME_HOURS`, `DEFAULT_GRACE_HOURS`, `RECONFIRM_IF_LATE`). |
 | `seed.py` | Default templates, rules, fake demo staff. |
 
 ## Rules that must not break
@@ -45,6 +45,7 @@ CLI: `python -m app.cli init-db | import-csv FILE | scan | dispatch`.
 1. **Never invent facts.** Emails use only fields from the DB. Template placeholders are limited to `ALLOWED_FIELDS` in `personalize.py` (`$name $department $designation $years $duration`); a new one must be added there and filled in `build_context`. Unknown placeholders are rejected on template save and at draft time. Every email passes `validate_message()` on create, edit, approve and send. Service length is completed time only (`service_length`). `guard()` rejects AI output with unverified numbers or a missing name; keep it strict.
 2. **Human approval** for `ALWAYS_REVIEW` occasions (retirement, promotion, silver_jubilee) regardless of rule settings.
 3. **Send at most once.** Only the dispatcher that moved a row `scheduled` -> `sending` may send it. Never resend automatically; stale rows go to `needs_check`. SQLite is development only.
+3a. **Late means belated or nothing.** Lateness is checked after the claim and before Graph (`services.lateness`): <=1 h late is normal, inside the rule's `grace_hours` (NULL = 48) it goes out with the template's approved belated wording, past it the draft is `expired` and nothing is sent. Retirement and silver jubilee late go back to `pending` for a person to re-confirm (`config.RECONFIRM_IF_LATE`). Approval re-applies the same rule. Never add free text at send time.
 3b. **No duplicates.** The `Draft` unique constraint (staff, occasion, year) is the backstop. Do not remove it.
 4. **Audit everything.** Each state change calls `services.audit`. Do not log full emails or other PII in audit detail; the API masks recipient addresses.
 5. **Least privilege.** Graph needs only `Mail.Send` (restricted to the one sender mailbox) and read access to staff. Do not ask for more.

@@ -20,7 +20,8 @@ const STATUS_LABELS = {
   failed: "Failed",
   needs_check: "Needs Checking",
   rejected: "Rejected",
-  cancelled: "Cancelled"
+  cancelled: "Cancelled",
+  expired: "Expired (too late to send)"
 };
 
 const AUDIT_LABELS = {
@@ -38,6 +39,10 @@ const AUDIT_LABELS = {
   needs_check: "Send Interrupted",
   retried: "Retry Requested",
   generation_failed: "Template Error",
+  sent_belated: "Sent Belated",
+  expired: "Expired (Not Sent)",
+  reconfirm_needed: "Needs Re-confirmation",
+  approved_belated: "Approved After the Date",
   template_updated: "Template Updated",
   rule_updated: "Rule Updated"
 };
@@ -310,6 +315,8 @@ function renderMilestones() {
   if (items.length === 0) {
     container.innerHTML = state.statusFilter === "rejected"
       ? `<div class="card"><p>No rejected drafts.</p></div>`
+      : state.statusFilter === "expired"
+      ? `<div class="card"><p>No expired drafts.</p></div>`
       : `<div class="card"><p>No occasions waiting for review.${can("jobs") ? " Click <strong>Scan for Occasions</strong> to look for upcoming ones." : ""}</p></div>`;
     return;
   }
@@ -469,7 +476,7 @@ function draftCard(d, extra = "") {
 
 function renderScheduled() {
   const container = $("scheduledList");
-  const items = state.drafts.filter((d) => ["scheduled", "sending", "sent", "failed", "needs_check"].includes(d.status));
+  const items = state.drafts.filter((d) => ["scheduled", "sending", "sent", "failed", "needs_check", "expired"].includes(d.status));
   if (items.length === 0) {
     container.innerHTML = `<div class="card"><p>No approved &amp; scheduled emails yet.</p></div>`;
     return;
