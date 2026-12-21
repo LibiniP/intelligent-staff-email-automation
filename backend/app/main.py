@@ -166,6 +166,7 @@ class RuleBody(BaseModel):
     days_ahead: int = Field(ge=0, le=365)
     requires_approval: bool
     send_hour: int = Field(ge=0, le=23)
+    ai_polish: bool | None = None  # WP7: Admin only. Leave it out to keep the current value.
 
 
 @app.put("/api/rules/{occasion}")
@@ -173,9 +174,13 @@ def update_rule(occasion: str, body: RuleBody, db: Session = Depends(get_db), u:
     r = db.scalar(select(Rule).where(Rule.occasion == occasion))
     if not r:
         raise HTTPException(404, "no such rule")
-    for k, v in body.model_dump().items():
+    ai_changed = body.ai_polish is not None and body.ai_polish != bool(r.ai_polish)
+    if ai_changed and u.role != "admin":
+        raise HTTPException(403, "only Admin can turn AI polish on or off")
+    for k, v in body.model_dump(exclude_none=True).items():
         setattr(r, k, v)
-    services.audit(db, None, u.name, "rule_updated", occasion)
+    detail = f"{occasion} ai_polish={'on' if body.ai_polish else 'off'}" if ai_changed else occasion
+    services.audit(db, None, u.name, "rule_updated", detail)
     db.commit()
     return {"ok": True}
 
