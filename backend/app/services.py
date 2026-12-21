@@ -11,7 +11,9 @@ from sqlalchemy.orm import Session
 from . import config, graph
 from .milestones import Occasion, occasions_for, years_of_service
 from .models import AuditLog, Draft, Rule, Staff, Template, local_now
-from .personalize import TemplateError, draft_email, template_text, validate_message
+from .personalize import (
+    TemplateError, ai_polish_allowed, draft_email, last_ai_note, template_text, validate_message,
+)
 
 
 def today() -> date:
@@ -43,7 +45,9 @@ def scan_and_draft(db: Session, today: date, actor: str = "system") -> list[Draf
             if exists:
                 continue
             try:
-                subject, body, by = draft_email(tmpl, staff, occ)
+                with ai_polish_allowed(rule.ai_polish):
+                    subject, body, by = draft_email(tmpl, staff, occ)
+                ai_note = last_ai_note()
             except TemplateError as e:
                 # never create a broken draft; leave a trace so HR can fix the template
                 audit(db, None, actor, "generation_failed", f"{occ.kind} template {tmpl.id}: {e}")
@@ -60,6 +64,8 @@ def scan_and_draft(db: Session, today: date, actor: str = "system") -> list[Draf
             except IntegrityError:
                 continue
             audit(db, draft.id, actor, "generated", f"by={by}")
+            if ai_note:
+                audit(db, draft.id, actor, "ai_checked", ai_note)
             created.append(draft)
             if not (rule.requires_approval or occ.kind in config.ALWAYS_REVIEW):
                 schedule(db, draft, rule, actor="system:auto")
@@ -99,12 +105,17 @@ def regenerate(db: Session, draft_id: int, actor: str) -> Draft:
     staff = db.get(Staff, draft.staff_id)
     years = None if draft.occasion == "birthday" else years_of_service(staff.joining_date, draft.occasion_date)
     occ = Occasion(draft.occasion, draft.occasion_date, draft.occasion_year, years)
+    rule = db.scalar(select(Rule).where(Rule.occasion == draft.occasion))
     try:
-        draft.subject, draft.body, draft.generated_by = draft_email(tmpl, staff, occ)
+        with ai_polish_allowed(bool(rule and rule.ai_polish)):
+            draft.subject, draft.body, draft.generated_by = draft_email(tmpl, staff, occ)
     except TemplateError as e:
         raise ValueError(str(e))
+    ai_note = last_ai_note()
     draft.template_text = template_text(tmpl, staff, occ) if draft.generated_by == "llm" else None
     audit(db, draft.id, actor, "regenerated", f"template {tmpl.id} v{tmpl.version}")
+    if ai_note:
+        audit(db, draft.id, actor, "ai_checked", ai_note)
     db.commit()
     return draft
 

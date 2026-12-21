@@ -530,6 +530,10 @@ def test_ai_drafts_keep_template_text_and_need_confirmation_in_bulk(db, monkeypa
 
     monkeypatch.setattr(personalize, "_llm_polish",
                         lambda subject, body, ctx, occ: body.replace("Wishing you", "We wish you"))
+    from app.models import Rule
+
+    db.query(Rule).filter_by(occasion="birthday").one().ai_polish = True
+    db.commit()
     ids = _many_birthdays(db, 2)
     d = db.get(Draft, ids[0])
     assert d.generated_by == "llm" and d.template_text.startswith("Dear Person 0")
