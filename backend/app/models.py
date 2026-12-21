@@ -55,6 +55,8 @@ class Rule(Base):
     requires_approval: Mapped[bool] = mapped_column(Boolean, default=True)
     send_hour: Mapped[int] = mapped_column(Integer, default=9)
     cc: Mapped[str | None] = mapped_column(String(400), default=None)
+        # WP7: Admin turns AI polish on per occasion. NULL or False means template only.
+    ai_polish: Mapped[bool | None] = mapped_column(Boolean, default=False)
 
 
 class Draft(Base):

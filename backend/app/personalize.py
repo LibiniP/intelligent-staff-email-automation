@@ -5,6 +5,8 @@ draft that adds numbers, or drops the name, so nothing invented gets through.
 """
 import re
 from string import Template as StrTemplate
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 from . import config
 from .milestones import Occasion, service_duration_text
@@ -173,6 +175,26 @@ def _llm_polish(subject: str, body: str, ctx: dict, occasion: str) -> str | None
     except Exception:
         return None
 
+# WP7: AI polish is off unless the caller turns it on for one stretch of code.
+# This keeps draft_email(template, staff, occ) exactly as other code expects it.
+_ai_allowed: ContextVar[bool] = ContextVar("ai_allowed", default=False)
+_ai_note: ContextVar[str | None] = ContextVar("ai_note", default=None)
+
+
+@contextmanager
+def ai_polish_allowed(allowed: bool):
+    """Turn AI polish on or off while drafting. The note from the last draft is cleared."""
+    token = _ai_allowed.set(bool(allowed))
+    _ai_note.set(None)
+    try:
+        yield
+    finally:
+        _ai_allowed.reset(token)
+
+
+def last_ai_note() -> str | None:
+    """What the AI step did for the most recent draft (model, versions, guard result), or None."""
+    return _ai_note.get()
 
 def template_text(template, staff, occ: Occasion) -> str:
     """The plain template body for this person, as it reads before any AI polish."""
@@ -180,11 +202,23 @@ def template_text(template, staff, occ: Occasion) -> str:
 
 
 def draft_email(template, staff, occ: Occasion) -> tuple[str, str, str]:
-    """Return (subject, body, generated_by). Falls back to the template on guard failure."""
+    """Return (subject, body, generated_by). Falls back to the template on any problem.
+
+    AI polish runs only inside ai_polish_allowed(True). Otherwise the template text is used.
+    """
     ctx = build_context(staff, occ)
     subject, body = render(template, ctx)
     validate_message(subject, body)
+    if not _ai_allowed.get():
+        return subject, body, "template"
+    base = f"model={config.ANTHROPIC_MODEL}; prompt={PROMPT_VERSION}; tone_profile={PROFILE_VERSION}"
     polished = _llm_polish(subject, body, ctx, occ.kind)
-    if polished and not guard(polished, ctx, body, occ.kind):
-        return subject, polished, "llm"
-    return subject, body, "template"
+    if polished is None:
+        _ai_note.set(f"{base}; result=no output (no API key, or the call failed)")
+        return subject, body, "template"
+    problems = guard(polished, ctx, body, occ.kind)
+    if problems:
+        _ai_note.set(f"{base}; guard=failed: {'; '.join(problems)}")
+        return subject, body, "template"
+    _ai_note.set(f"{base}; guard=passed")
+    return subject, polished, "llm"
