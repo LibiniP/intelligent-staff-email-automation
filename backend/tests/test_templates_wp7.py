@@ -62,3 +62,21 @@ def test_seeded_templates_follow_their_own_tone_profile(seeded):
             for w in INFORMAL_WORDS:
                 assert not has_word(w, text), f"{occ}: informal word '{w}'"
         assert "$name" in text, f"{occ}: recipient name missing"
+
+        
+
+def test_old_database_gets_the_language_column():
+    """A database made before this change must not crash: startup adds the column."""
+    from sqlalchemy import create_engine, inspect, text
+
+    from app import db as dbmod
+
+    engine = create_engine("sqlite://")
+    with engine.begin() as conn:
+        conn.execute(text(
+            "CREATE TABLE templates (id INTEGER PRIMARY KEY, occasion VARCHAR(40), "
+            "tone VARCHAR(20), subject VARCHAR(200), body TEXT, version INTEGER, active BOOLEAN)"
+        ))
+    dbmod.ensure_columns(engine)
+    assert "language" in {c["name"] for c in inspect(engine).get_columns("templates")}
+    engine.dispose()
