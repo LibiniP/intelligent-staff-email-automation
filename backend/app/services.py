@@ -104,7 +104,7 @@ def scan_and_draft(db: Session, today: date, actor: str = "system") -> list[Draf
             if ai_note:
                 audit(db, draft.id, actor, "ai_checked", ai_note)
             created.append(draft)
-            if not (rule.requires_approval or occ.kind in config.ALWAYS_REVIEW):
+            if not (rule.requires_approval or occ.kind in config.ALWAYS_REVIEW or by == "llm"):
                 schedule(db, draft, rule, actor="system:auto")
     db.commit()
     return created
