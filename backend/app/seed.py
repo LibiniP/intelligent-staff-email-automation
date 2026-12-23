@@ -5,6 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .models import Rule, Staff, Template
+from .tone import get_tone_code
 
 TEMPLATES = {
     "birthday": (
@@ -54,7 +55,8 @@ DEMO_STAFF = [
 def seed_defaults(db: Session) -> None:
     if not db.scalar(select(Template.id)):
         for occ, (subj, body) in TEMPLATES.items():
-            db.add(Template(occasion=occ, subject=subj, body=body))
+            db.add(Template(occasion=occ, subject=subj, body=body,
+                            tone=get_tone_code(occ), language="en"))
     if not db.scalar(select(Rule.id)):
         for occ, kw in RULES.items():
             db.add(Rule(occasion=occ, **kw))

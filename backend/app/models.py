@@ -43,6 +43,9 @@ class Template(Base):
     body: Mapped[str] = mapped_column(Text)
     version: Mapped[int] = mapped_column(Integer, default=1)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
+        # WP7: language of the approved wording. English only for now; a second
+    # language is a separate approved template, never machine translation.
+    language: Mapped[str | None] = mapped_column(String(10), default="en")
 
 
 class Rule(Base):

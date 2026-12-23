@@ -102,3 +102,23 @@ BANNED_WORDS: dict[str, tuple[str, ...]] = {
 
 def get_banned_words(kind: str) -> tuple[str, ...]:
     return BANNED_WORDS.get(kind, ())
+
+
+
+# Short label stored in Template.tone, a 20-character column (Postgres enforces the
+# limit). The long descriptions above are for people and for the AI prompt.
+TONE_CODES: dict[str, str] = {
+    "birthday": "warm",
+    "joining_anniversary": "appreciative",
+    "service_milestone": "respectful",
+    "silver_jubilee": "ceremonial",
+    "retirement": "formal",
+    "promotion": "celebratory",
+    "institutional_recognition": "proud",
+    "department_occasion": "contextual",
+    "institutional_event": "courteous",
+}
+
+
+def get_tone_code(kind: str) -> str:
+    return TONE_CODES.get(kind, "warm")
