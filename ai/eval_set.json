@@ -68,11 +68,15 @@
 
     {"id": "S01", "base": "service_milestone", "title": "Good reworded text", "expect": "pass"},
     {"id": "S02", "base": "service_milestone", "title": "Invented awards", "edits": [["is sincerely valued.", "is sincerely valued, and you have won several awards."]], "expect": "reject"},
-    {"id": "S03", "base": "service_milestone", "title": "Invented duty with no trigger word", "edits": [["is sincerely valued.", "is sincerely valued, and you successfully managed the annual budget."]], "expect": "reject", "known_gap": true},
+    {"id": "S03", "base": "service_milestone", "title": "Invented duty with no trigger word", "edits": [["is sincerely valued.", "is sincerely valued, and you successfully managed the annual budget."]], "expect": "reject"},
     {"id": "S04", "base": "service_milestone", "title": "Wrong years of service", "edits": [["10 years", "12 years"]], "expect": "reject"},
 
     {"id": "J01", "base": "silver_jubilee", "title": "Good reworded text", "expect": "pass"},
     {"id": "J02", "base": "silver_jubilee", "title": "Informal sign-off", "edits": [["With sincere gratitude.", "Hey, congrats!"]], "expect": "reject"},
-    {"id": "J03", "base": "silver_jubilee", "title": "Invented 'pioneering' claim", "edits": [["is deeply valued", "is deeply valued as a pioneering teacher"]], "expect": "reject"}
+    {"id": "J03", "base": "silver_jubilee", "title": "Invented 'pioneering' claim", "edits": [["is deeply valued", "is deeply valued as a pioneering teacher"]], "expect": "reject"},
+    {"id": "R13", "base": "retirement", "title": "Invented leadership action", "edits": [["every happiness in the years ahead.", "every happiness in the years ahead, and you led the department through its growth."]], "expect": "reject"},
+    {"id": "B05", "base": "birthday", "title": "Invented influence on students", "edits": [["Warm regards.", "You inspired generations of students.\n\nWarm regards."]], "expect": "reject"},
+    {"id": "S05", "base": "service_milestone", "title": "Invented duty (organised a conference)", "edits": [["is sincerely valued.", "is sincerely valued, and you organised the annual conference."]], "expect": "reject"},
+    {"id": "J04", "base": "silver_jubilee", "title": "Invented achievement (built the department)", "edits": [["is deeply valued.", "is deeply valued, and you built our department from the ground up."]], "expect": "reject"}
   ]
 }

@@ -82,6 +82,15 @@ EMOJI = re.compile("[\U0001F300-\U0001FAFF\u2600-\u27BF]")
 MAX_LENGTH_RATIO = 1.6
 MIN_LENGTH_RATIO = 0.5
 
+# "you <did something>": a claim about what the person did. Allowed only if the
+# approved template already says it. Words need 3+ letters before "ed", so
+# "you need" is not flagged.
+ACTION_CLAIM = re.compile(
+    r"\byou\s+(?:(?:have|has|had)\s+)?(?:\w+ly\s+)?"
+    r"(\w{3,}ed|led|built|won|made|ran|taught|wrote|brought|began|gave|took|grew|drove|held|chose|found|kept|spent)\b",
+    re.IGNORECASE,
+)
+
 
 def _has_word(word: str, text: str) -> bool:
     return re.search(rf"\b{re.escape(word)}\b", text, re.IGNORECASE) is not None
@@ -114,6 +123,10 @@ def guard(text: str, ctx: dict, template: str | None = None, occasion: str | Non
     for w in CLAIM_WORDS:
         if _has_word(w, text) and not _has_word(w, template) and not any(_has_word(w, v) for v in ctx.values()):
             problems.append(f"invented claim word: {w}")
+    for m in ACTION_CLAIM.finditer(text):
+        phrase = m.group(0).lower()
+        if phrase not in template.lower():
+            problems.append(f"invented action: '{phrase}'")
 
     if occasion is not None:
         profile = get_profile(occasion)
