@@ -101,7 +101,7 @@ Mock data only (the fictional staff in `staff_dataset.xlsx`).
 | Staff data | Imports Excel or CSV. Re-importing updates people and never duplicates them; a failed import rolls back. |
 | Who gets email | Active and on-leave staff only. Retired, resigned and opted-out staff are skipped, checked at scan time and again at send time. |
 | Detection | Birthdays, joining anniversaries, service milestones (5, 10, 15, 20, 30, 35, 40 years), Silver Jubilee (25) and retirement. No birthday or anniversary mail after a retirement date. |
-| Drafting | Templates are filled from verified fields only. Years of service count completed time only (retirement says, for example, "24 years and 4 months"). Unknown placeholders are rejected. The server refuses an empty subject or body, a leftover placeholder or a subject over 200 characters on create, edit, approve and send. Optional AI polish is discarded if it adds a number or drops the name. |
+| Drafting | Templates are filled from verified fields only. Years of service count completed time only (retirement says, for example, "24 years and 4 months"). Unknown placeholders are rejected. The server refuses an empty subject or body, a leftover placeholder or a subject over 200 characters on create, edit, approve and send. Optional AI polish is off by default (an Admin-only switch per occasion) and every AI draft needs human review. Its text is discarded, and the template text used, if the guard finds an invented number, claim or action, a changed department, designation or duration, a missing name, emoji or informal wording on formal occasions, or a length far from the template. |
 | Approval | Retirement, promotion and Silver Jubilee always need a human. Birthdays can auto-schedule. |
 | Sending | Approved drafts go out at the set hour (India time) through Microsoft Graph. **Delivery is at most once:** a dispatcher claims each row (`sending`) before calling Graph, so two cannot send it. A row stuck in `sending` for 15 minutes becomes `needs_check` for HR to verify and is never resent automatically. A `failed` email is resent only if HR clicks Retry. SQLite lacks the row locking this relies on, so use Postgres for anything real. |
 | Safety | One email per person per occasion per year (database rule), masked addresses in the API, and an audit log entry for every action. |
@@ -150,7 +150,7 @@ Then `.venv/bin/uvicorn app.main:app --reload`, or `python -m app.cli scan` / `d
 |---|---|
 | `DATABASE_URL` | Postgres connection |
 | `GRAPH_TENANT_ID`, `GRAPH_CLIENT_ID`, `GRAPH_CLIENT_SECRET`, `GRAPH_SENDER_MAILBOX` | Outlook sending. Empty = mock mode |
-| `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` | AI wording polish. Empty = templates only |
+| `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` | AI wording polish. Empty = templates only. It also needs the occasion's AI switch on (off by default) |
 | `AUTH_DEV`, `ENTRA_TENANT_ID`, `ENTRA_CLIENT_ID` | Login (Entra ID login not built yet) |
 | `TIMEZONE` | Send times and "today" (default `Asia/Kolkata`) |
 
@@ -186,3 +186,7 @@ Then `.venv/bin/uvicorn app.main:app --reload`, or `python -m app.cli scan` / `d
 4. Alembic migrations.
 
 A full progress report is in [`docs/Project_Report.pdf`](docs/Project_Report.pdf).
+
+## AI polish
+
+AI wording polish is optional and **off by default**. Admin turns it on per occasion (`ai_polish` on the rule, via `PUT /api/rules/{occasion}`), and it needs `ANTHROPIC_API_KEY`. The AI only rewords the approved template inside the tone rules for that occasion (`backend/app/tone.py`, with a readable summary in `ai/tone_profiles.md`). Every AI draft goes to human review and is never auto-scheduled. A guard rejects output that invents facts, and the template text is used instead. Each AI attempt is written to the audit log. The evaluation set and its results are in `ai/` (run `python ..\ai\run_eval.py` from `backend`).

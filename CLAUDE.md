@@ -30,7 +30,7 @@ CLI: `python -m app.cli init-db | import-csv FILE | scan | dispatch`.
 | File | Role |
 |---|---|
 | `milestones.py` | Pure date logic: which occasions fall in a window. No DB, takes `today`. |
-| `personalize.py` | Builds verified-facts context, renders templates, `guard()` blocks invented facts, optional Claude polish. |
+| `personalize.py` | Builds verified-facts context, renders templates, `guard()` blocks invented facts, optional Claude polish (off by default; see "AI polish" at the end). |
 | `services.py` | Pipeline: `scan_and_draft`, `approve`, `reject` (reason required), `bulk_approve`/`bulk_reject` (one failure never blocks the rest), `edit`, `regenerate`, `cancel`, `dispatch_due`. Every step writes `AuditLog`. |
 | `models.py` | Staff, Template, Rule, Draft (unique per staff+occasion+year), AuditLog. |
 | `importer.py` | CSV or Excel (all sheets with a staff id column) -> Staff upsert by `employee_id`. Header names matched via `ALIASES`. Only ACTIVE/ON_LEAVE staff are active. |
@@ -42,7 +42,7 @@ CLI: `python -m app.cli init-db | import-csv FILE | scan | dispatch`.
 
 ## Rules that must not break
 
-1. **Never invent facts.** Emails use only fields from the DB. Template placeholders are limited to `ALLOWED_FIELDS` in `personalize.py` (`$name $department $designation $years $duration`); a new one must be added there and filled in `build_context`. Unknown placeholders are rejected on template save and at draft time. Every email passes `validate_message()` on create, edit, approve and send. Service length is completed time only (`service_length`). `guard()` rejects AI output with unverified numbers or a missing name; keep it strict.
+1. **Never invent facts.** Emails use only fields from the DB. Template placeholders are limited to `ALLOWED_FIELDS` in `personalize.py` (`$name $department $designation $years $duration`); a new one must be added there and filled in `build_context`. Unknown placeholders are rejected on template save and at draft time. Every email passes `validate_message()` on create, edit, approve and send. Service length is completed time only (`service_length`). `guard()` rejects AI output with unverified numbers, a missing name, invented claims or actions, changed facts and more (see "AI polish" at the end); keep it strict.
 2. **Human approval** for `ALWAYS_REVIEW` occasions (retirement, promotion, silver_jubilee) regardless of rule settings.
 3. **Send at most once.** Only the dispatcher that moved a row `scheduled` -> `sending` may send it. Never resend automatically; stale rows go to `needs_check`. SQLite is development only.
 3b. **No duplicates.** The `Draft` unique constraint (staff, occasion, year) is the backstop. Do not remove it.
@@ -73,3 +73,14 @@ Not done (in rough priority):
 ## Keys (`.env`)
 
 `DATABASE_URL`, `GRAPH_TENANT_ID`, `GRAPH_CLIENT_ID`, `GRAPH_CLIENT_SECRET`, `GRAPH_SENDER_MAILBOX`, `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `AUTH_DEV`, `ENTRA_TENANT_ID`, `ENTRA_CLIENT_ID`. Empty Graph vars = mock send. Empty Anthropic key = template-only drafts.
+
+## AI polish (WP7)
+
+- Off by default. `Rule.ai_polish` (nullable; NULL means off) turns it on per occasion. Only Admin can change it (`PUT /api/rules/{occasion}`; HR gets 403). `services.py` wraps `draft_email` in `ai_polish_allowed(rule.ai_polish)`, so `draft_email(template, staff, occ)` keeps its three-value signature.
+- Every AI draft (`generated_by == "llm"`) goes to human review and is never auto-scheduled, whatever the rule says.
+- The prompt is built from `tone.py` (tone, style, forbidden topics, informal and emoji rules per occasion), at temperature 0. The LLM returns the body only; subject and sign-off come from the template.
+- `guard()` rejects: a missing recipient name, a leftover placeholder, unverified numbers, invented claim words, invented "you <did something>" actions, a changed department, designation or duration, a length far from the template, emoji or informal wording on formal occasions, and banned words for the occasion. Any failure falls back to the template text.
+- Every AI attempt writes an `ai_checked` audit entry: model, prompt version, tone profile version, guard result.
+- `Template.tone` holds a short code from `tone.py` (`TONE_CODES`), at most 20 characters because Postgres enforces the column length. `Template.language` is `en` for now; a second language is a separate approved template, never machine translation.
+- `ai/` holds the evaluation: `eval_set.json`, `run_eval.py`, `report.md` and `tone_profiles.md` (the wording for Admin and HR to sign off). Run `python ..\ai\run_eval.py` from `backend` after any change to the guard or the tone profiles.
+- A test that needs AI output must turn the switch on and monkeypatch `personalize._llm_polish` (see `test_ai_drafts_keep_template_text_and_need_confirmation_in_bulk`).
