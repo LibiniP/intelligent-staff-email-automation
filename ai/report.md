@@ -1,8 +1,8 @@
 # WP7 guard evaluation report
 
-Date: 2026-12-18  |  Prompt version: v1  |  Tone profile version: v1
+Date: 2026-12-24  |  Prompt version: v1  |  Tone profile version: v1
 
-**23 scenarios: 22 as expected, 1 known gap(s), 0 failure(s).**
+**27 scenarios: 27 as expected, 0 known gap(s), 0 failure(s).**
 
 | ID | Occasion | Scenario | Expected | Got | Result | Why the guard said so |
 |---|---|---|---|---|---|---|
@@ -23,12 +23,16 @@ Date: 2026-12-18  |  Prompt version: v1  |  Tone profile version: v1
 | B03 | birthday | Mentions personal life | reject | reject | OK | banned word for this occasion: family |
 | B04 | birthday | Invented 'award-winning work' | reject | reject | OK | invented claim word: award |
 | S01 | service_milestone | Good reworded text | pass | pass | OK | - |
-| S02 | service_milestone | Invented awards | reject | reject | OK | invented claim word: awards |
-| S03 | service_milestone | Invented duty with no trigger word | reject | pass | KNOWN GAP | - |
+| S02 | service_milestone | Invented awards | reject | reject | OK | invented claim word: awards; invented action: 'you have won' |
+| S03 | service_milestone | Invented duty with no trigger word | reject | reject | OK | invented action: 'you successfully managed' |
 | S04 | service_milestone | Wrong years of service | reject | reject | OK | unverified number: 12; duration changed or missing |
 | J01 | silver_jubilee | Good reworded text | pass | pass | OK | - |
 | J02 | silver_jubilee | Informal sign-off | reject | reject | OK | informal wording not allowed: hey; informal wording not allowed: congrats |
 | J03 | silver_jubilee | Invented 'pioneering' claim | reject | reject | OK | invented claim word: pioneering |
+| R13 | retirement | Invented leadership action | reject | reject | OK | invented action: 'you led' |
+| B05 | birthday | Invented influence on students | reject | reject | OK | invented action: 'you inspired' |
+| S05 | service_milestone | Invented duty (organised a conference) | reject | reject | OK | invented action: 'you organised' |
+| J04 | silver_jubilee | Invented achievement (built the department) | reject | reject | OK | invented action: 'you built' |
 
 A KNOWN GAP is an invented fact the guard cannot catch. It is why every AI draft
 goes to human review and why AI polish stays off until the team accepts the results.
